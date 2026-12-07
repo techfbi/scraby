@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+scraby-output/
+*.log
+.env
+# Personal working notes, never committed
+DEVLOG.md
+AGENTS.md
+CLAUDE.md

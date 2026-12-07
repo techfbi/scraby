@@ -1,0 +1,64 @@
+{
+  "name": "scraby",
+  "version": "0.1.0",
+  "description": "Polite web crawler that turns pages into clean Markdown and JSON chunks for LLM and RAG pipelines.",
+  "keywords": [
+    "crawler",
+    "scraper",
+    "web-scraping",
+    "markdown",
+    "rag",
+    "llm",
+    "robots-txt",
+    "proxy"
+  ],
+  "license": "MIT",
+  "author": "Tech_fbi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/techfbi/scraby.git"
+  },
+  "homepage": "https://github.com/techfbi/scraby#readme",
+  "bugs": "https://github.com/techfbi/scraby/issues",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "scraby": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "cheerio": "1.2.0",
+    "commander": "15.1.0",
+    "ipaddr.js": "2.5.0",
+    "robots-parser": "3.1.2",
+    "turndown": "7.2.5",
+    "undici": "8.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/turndown": "5.0.6",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
