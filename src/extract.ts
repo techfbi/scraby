@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { Text, type AnyNode, type ParentNode } from "domhandler";
 import TurndownService from "turndown";
 import { normalizeUrl } from "./url.js";
 
@@ -102,15 +103,97 @@ const parseRobotsMeta = ($: cheerio.CheerioAPI, agentToken: string): { noindex: 
   return { noindex: none || directives.includes("noindex"), nofollow: none || directives.includes("nofollow") };
 };
 
+// Line by line trimming instead of a regex like /[ \t]+\n/, which takes
+// quadratic time on long runs of spaces
 const tidyMarkdown = (md: string): string =>
   md
-    .replace(/ /g, " ")
-    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\u00a0/g, " ")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+// Longest whitespace run kept. Real pages never need more, and very long runs
+// make Markdown conversion take quadratic time inside the converter.
+const MAX_WHITESPACE_RUN = 100;
+const capWhitespace = (html: string): string =>
+  html.replace(/\s{101,}/g, (run) => run.slice(0, MAX_WHITESPACE_RUN));
+
+// Deepest element nesting kept. Deeper parts are replaced by their text so
+// recursive steps later (serializing, converting) cannot overflow the stack.
+const MAX_DEPTH = 256;
+
+export class ExtractError extends Error {
+  readonly code = "SCRABY_EXTRACT";
+  constructor(message: string) {
+    super(message);
+    this.name = "ExtractError";
+  }
+}
+
+// Tags that never nest, or that browsers close by themselves when the next one starts
+const NON_NESTING = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+  "p", "li", "dt", "dd", "option", "optgroup", "tr", "td", "th", "thead", "tbody", "tfoot", "rt", "rp",
+]);
+const MAX_RAW_DEPTH = 1000;
+
+/**
+ * Rough nesting depth of raw HTML, found with one linear scan. HTML parsers
+ * take quadratic time on extremely deep nesting, so such pages are refused
+ * before parsing. Real pages stay far below the limit.
+ */
+export const estimateDepth = (html: string): number => {
+  let depth = 0;
+  let max = 0;
+  const tag = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)[^>]*>/g;
+  for (let m = tag.exec(html); m !== null; m = tag.exec(html)) {
+    const name = (m[2] as string).toLowerCase();
+    if (NON_NESTING.has(name) || m[0].endsWith("/>")) continue;
+    if (m[1]) depth = Math.max(0, depth - 1);
+    else if (++depth > max) max = depth;
+  }
+  return max;
+};
+
+const isParent = (node: AnyNode): node is ParentNode & AnyNode => Array.isArray((node as { children?: unknown }).children);
+
+/** Text of a subtree, collected with a loop instead of recursion */
+const textOf = (start: AnyNode): string => {
+  const parts: string[] = [];
+  const stack: AnyNode[] = [start];
+  while (stack.length > 0) {
+    const node = stack.pop() as AnyNode;
+    if (node.type === "text") parts.push((node as Text).data);
+    else if (isParent(node) && node.type !== "script" && node.type !== "style") {
+      for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i] as AnyNode);
+    }
+  }
+  return parts.join(" ");
+};
+
+const flattenDeepNesting = (root: AnyNode): void => {
+  const stack: [AnyNode, number][] = [[root, 0]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop() as [AnyNode, number];
+    if (!isParent(node)) continue;
+    if (depth >= MAX_DEPTH) {
+      const text = new Text(textOf(node));
+      text.parent = node;
+      node.children = [text];
+      continue;
+    }
+    for (const child of node.children) stack.push([child as AnyNode, depth + 1]);
+  }
+};
+
 export const extract = (html: string, pageUrl: string, agentToken = "scraby"): Extracted => {
-  const $ = cheerio.load(html);
+  if (estimateDepth(html) > MAX_RAW_DEPTH) {
+    throw new ExtractError(`Page nesting is deeper than ${MAX_RAW_DEPTH} levels, refusing to parse it`);
+  }
+  const $ = cheerio.load(capWhitespace(html));
+  flattenDeepNesting($.root()[0] as AnyNode);
 
   // A <base href> changes how relative links resolve, but only to http(s)
   const baseHref = $("base[href]").first().attr("href");

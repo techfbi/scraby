@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chunkMarkdown } from "../src/chunk.js";
-import { extract } from "../src/extract.js";
+import { estimateDepth, extract, ExtractError } from "../src/extract.js";
 
 const page = (body: string, head = "") =>
   `<!doctype html><html lang="en"><head><title> Test  Page </title>${head}</head><body>${body}</body></html>`;
@@ -98,7 +98,7 @@ describe("extract", () => {
   });
 
   it("copes with broken and hostile HTML", () => {
-    const nasty = `<div><p>unclosed <b>bold <i>${"<div>".repeat(2000)}deep</p><!-- comment --><scr<script>ipt>x</script>`;
+    const nasty = `<div><p>unclosed <b>bold <i>${"<div>".repeat(900)}deep</p><!-- comment --><scr<script>ipt>x</script>`;
     const out = extract(nasty, "https://e.com/");
     expect(out.markdown).toContain("deep");
     expect(out.markdown).not.toContain("comment");
@@ -155,5 +155,42 @@ describe("chunkMarkdown", () => {
   it("returns nothing for empty input", () => {
     expect(chunkMarkdown("")).toEqual([]);
     expect(chunkMarkdown("\n\n   \n")).toEqual([]);
+  });
+});
+
+describe("hostile input", () => {
+  it("refuses absurdly deep nesting quickly instead of hanging", () => {
+    const start = Date.now();
+    expect(() => extract(`<main>${"<div>".repeat(1_000_000)}deep</main>`, "https://e.com/")).toThrow(ExtractError);
+    expect(Date.now() - start).toBeLessThan(3000);
+  });
+
+  it("handles deep but allowed nesting without a stack overflow", () => {
+    const out = extract(`<main>${"<div><span>".repeat(450)}deep text${"</span></div>".repeat(450)}</main>`, "https://e.com/");
+    expect(out.text).toContain("deep text");
+  });
+
+  it("does not count tags that close themselves", () => {
+    const list = `<ul>${"<li>item".repeat(20_000)}</ul><table>${"<tr><td>x".repeat(5000)}</table><p>${"<br><img src=x>".repeat(5000)}`;
+    expect(estimateDepth(list)).toBeLessThan(5);
+  });
+
+  it("stays fast on huge whitespace runs inside code and text", () => {
+    const start = Date.now();
+    const out = extract(
+      `<main><pre>x${" ".repeat(500_000)}y</pre><p>a${"\t".repeat(200_000)}b</p><pre>${"\n".repeat(200_000)}z</pre></main>`,
+      "https://e.com/",
+    );
+    expect(Date.now() - start).toBeLessThan(5000);
+    expect(out.markdown).toContain("x");
+    expect(out.markdown).toContain("z");
+  });
+
+  it("stays fast on long runs of Markdown special characters", () => {
+    const start = Date.now();
+    for (const ch of ["*", "_", "`", "#", "-", "[", "\\", ">", "|", "~"]) {
+      extract(`<main><p>${ch.repeat(100_000)}</p><pre>${ch.repeat(100_000)}</pre></main>`, "https://e.com/");
+    }
+    expect(Date.now() - start).toBeLessThan(15_000);
   });
 });
