@@ -49,7 +49,7 @@ export interface FetcherOptions {
 }
 
 export interface FetchCallOptions {
-  /** Content types to accept, matched against the start of the header */
+  // Content types to accept, exact match on the type. Include the wildcard type (star slash star) to accept anything.
   accept?: string[];
   maxBytes?: number;
   proxyUrl?: string;
@@ -65,8 +65,24 @@ export interface FetchResult {
   status: number;
   contentType: string;
   body: string;
+  /** The decompressed body bytes, for callers that need binary data */
+  bytes: Buffer;
+  /** Response headers, lowercased, without transport headers that no longer apply after decompression */
+  headers: Record<string, string>;
   redirects: string[];
 }
+
+// Headers that describe the wire format, which is gone once we decompress
+const TRANSPORT_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"]);
+
+const plainHeaders = (headers: Dispatcher.ResponseData["headers"]): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined || TRANSPORT_HEADERS.has(name.toLowerCase())) continue;
+    out[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value);
+  }
+  return out;
+};
 
 export const HTML_TYPES = ["text/html", "application/xhtml+xml"];
 const DEFAULTS = {
@@ -275,7 +291,7 @@ export const createFetcher = (options: FetcherOptions): Fetcher => {
 
       const contentType = headerValue(res.headers, "content-type") ?? "";
       const type = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-      if (!accept.some((a) => type === a)) {
+      if (!accept.includes("*/*") && !accept.some((a) => type === a)) {
         res.body.destroy();
         throw new FetchError("UNSUPPORTED_TYPE", `Skipped ${current}: content type "${type || "none"}"`, { url: current });
       }
@@ -295,7 +311,16 @@ export const createFetcher = (options: FetcherOptions): Fetcher => {
         throw new FetchError("NETWORK", `Could not read ${current}: ${(err as Error).message}`, { url: current });
       }
 
-      return { url: startUrl, finalUrl: current, status, contentType, body: decode(bytes, contentType), redirects };
+      return {
+        url: startUrl,
+        finalUrl: current,
+        status,
+        contentType,
+        body: decode(bytes, contentType),
+        bytes,
+        headers: plainHeaders(res.headers),
+        redirects,
+      };
     }
   };
 

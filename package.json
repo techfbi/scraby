@@ -59,7 +59,16 @@
   "devDependencies": {
     "@types/node": "22.20.7",
     "@types/turndown": "5.0.6",
+    "playwright-core": "1.65.2",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
+  },
+  "peerDependencies": {
+    "playwright": ">=1.45"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
   }
 }
