@@ -1,6 +1,7 @@
 import { chunkMarkdown, type Chunk } from "./chunk.js";
 import { extract } from "./extract.js";
 import { createFetcher, FetchError, HTML_TYPES, type FetcherOptions } from "./fetcher.js";
+import { assertHostAllowed, BlockedAddressError } from "./guard.js";
 import { createHostScheduler, createRobots } from "./politeness.js";
 import { createProxyPool, NoHealthyProxyError } from "./proxies.js";
 import { createRenderer, RenderUnavailableError } from "./render.js";
@@ -144,6 +145,18 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
     return n;
   });
   if (starts.length === 0) throw new CrawlConfigError("Give at least one start URL");
+  for (const start of starts) {
+    try {
+      assertHostAllowed(new URL(start).hostname, options.allowPrivateNetwork ?? false);
+    } catch (err) {
+      if (err instanceof BlockedAddressError) {
+        throw new CrawlConfigError(
+          `${start} points to a local or private address. If this is your own site, allow it with allowPrivateNetwork (--allow-private-network).`,
+        );
+      }
+      throw err;
+    }
+  }
 
   const scope: ScopeRules = {
     hosts: new Set([...starts.map((u) => new URL(u).hostname), ...(options.extraHosts ?? []).map((h) => h.toLowerCase())]),

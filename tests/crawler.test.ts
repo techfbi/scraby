@@ -120,12 +120,10 @@ describe("crawl", () => {
     expect(pages).toHaveLength(0); // onPage replaced, nothing collected
   });
 
-  it("refuses private networks by default", async () => {
-    const { pages, issues } = await run({ allowPrivateNetwork: false });
-    expect(pages).toHaveLength(0);
-    // robots.txt cannot be fetched, so the site is treated as fully blocked
-    expect(issues[0]?.reason).toBe("robots");
-    expect(site.hits.length).toBeGreaterThan(0);
+  it("refuses private start URLs by default, before any request", async () => {
+    const before = site.hits.length;
+    await expect(run({ allowPrivateNetwork: false })).rejects.toThrow(/allowPrivateNetwork/);
+    expect(site.hits.length).toBe(before);
   });
 
   it("routes every request through the proxies when given", async () => {

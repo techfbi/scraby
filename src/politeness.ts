@@ -73,6 +73,7 @@ export const createRobots = (options: RobotsOptions): Robots => {
         if (err.code === "HTTP_STATUS" && status >= 400 && status < 500 && status !== 429) return allowAll();
         if (err.code === "UNSUPPORTED_TYPE") return allowAll();
         if (err.code === "TOO_LARGE") return blockAll("robots.txt is too large to read");
+        if (err.code === "BLOCKED_ADDRESS") return blockAll(err.message);
         return blockAll(`robots.txt unavailable (${err.code}${status ? ` ${status}` : ""})`);
       }
       return blockAll(`robots.txt unavailable: ${(err as Error)?.message ?? String(err)}`);
