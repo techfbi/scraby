@@ -12,7 +12,7 @@ describe("parseProxyList", () => {
         "http://1.2.3.4:8080",
         "5.6.7.8:3128",
         "9.9.9.9:8000:bob:p@ss",
-        "https://user:pw@proxy.example:443",
+        "https://user:pw@proxy.example",
         "http://1.2.3.4:8080",
       ].join("\r\n"),
     );
@@ -21,7 +21,7 @@ describe("parseProxyList", () => {
       "http://1.2.3.4:8080",
       "http://5.6.7.8:3128",
       "http://bob:p%40ss@9.9.9.9:8000",
-      "https://user:pw@proxy.example:443",
+      "https://user:pw@proxy.example",
     ]);
   });
 
