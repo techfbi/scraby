@@ -159,3 +159,88 @@ describe("misc", () => {
     expect(VERSION).toBe(pkg.version);
   });
 });
+
+describe("resilience", () => {
+  let hostile: TestServer;
+  beforeAll(async () => {
+    hostile = await startServer({
+      "/": html(`<html><body><main><p>${"Real words. ".repeat(30)}</p><a href="/deep">d</a><a href="/fine">f</a></main></body></html>`),
+      "/deep": html(`<main>${"<div>".repeat(200_000)}x</main>`),
+      "/fine": html(`<html><body><main><p>${"Fine words. ".repeat(30)}</p></main></body></html>`),
+    });
+  });
+  afterAll(async () => {
+    await hostile.close();
+  });
+
+  it("skips a hostile page and keeps crawling", async () => {
+    const pages: string[] = [];
+    const issues: CrawlIssue[] = [];
+    const summary = await crawl({
+      startUrls: [`${hostile.url}/`],
+      allowPrivateNetwork: true,
+      delayMs: 0,
+      onPage: (p) => {
+        pages.push(new URL(p.url).pathname);
+      },
+      onIssue: (i) => {
+        issues.push(i);
+      },
+    });
+    expect(pages.sort()).toEqual(["/", "/fine"]);
+    expect(issues.find((i) => i.url.endsWith("/deep"))?.reason).toBe("extract");
+    expect(summary.stoppedBecause).toBe("done");
+  });
+
+  it("stops the crawl when saving a page fails", async () => {
+    await expect(
+      crawl({
+        startUrls: [`${hostile.url}/`],
+        allowPrivateNetwork: true,
+        delayMs: 0,
+        onPage: () => {
+          throw new Error("disk full");
+        },
+      }),
+    ).rejects.toThrow("disk full");
+  });
+
+  it("does not let a dead proxy mark a site as blocked by robots.txt", async () => {
+    const good = await startConnectProxy(hostile.port);
+    const issues: CrawlIssue[] = [];
+    const pages: string[] = [];
+    try {
+      await crawl({
+        startUrls: [`${hostile.url}/`],
+        allowPrivateNetwork: true,
+        delayMs: 0,
+        maxDepth: 0,
+        // The dead proxy comes first, so robots.txt is tried through it first
+        proxies: ["http://127.0.0.1:9", good.url],
+        checkProxies: false,
+        onPage: (p) => {
+          pages.push(p.url);
+        },
+        onIssue: (i) => {
+          issues.push(i);
+        },
+      });
+    } finally {
+      await good.close();
+    }
+    expect(issues.filter((i) => i.reason === "robots")).toEqual([]);
+    expect(pages).toEqual([`${hostile.url}/`]);
+  });
+
+  it("stops with a clear error when every proxy dies during the crawl", async () => {
+    await expect(
+      crawl({
+        startUrls: [`${hostile.url}/`],
+        allowPrivateNetwork: true,
+        delayMs: 0,
+        proxies: ["http://127.0.0.1:9"],
+        checkProxies: false,
+      }),
+    ).rejects.toBeInstanceOf(NoHealthyProxyError);
+  });
+});

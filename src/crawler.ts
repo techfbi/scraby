@@ -1,5 +1,5 @@
 import { chunkMarkdown, type Chunk } from "./chunk.js";
-import { extract } from "./extract.js";
+import { extract, ExtractError } from "./extract.js";
 import { createFetcher, FetchError, HTML_TYPES, type FetcherOptions } from "./fetcher.js";
 import { assertHostAllowed, BlockedAddressError } from "./guard.js";
 import { createHostScheduler, createRobots } from "./politeness.js";
@@ -72,7 +72,7 @@ export interface CrawledPage {
   fetchedAt: string;
 }
 
-export type IssueReason = "robots" | "noindex" | "fetch" | "render" | "duplicate";
+export type IssueReason = "robots" | "noindex" | "fetch" | "render" | "duplicate" | "extract" | "error";
 
 export interface CrawlIssue {
   url: string;
@@ -87,6 +87,14 @@ export interface CrawlSummary {
   issues: number;
   durationMs: number;
   stoppedBecause: "done" | "maxPages" | "aborted";
+}
+
+/** Wraps an error thrown by onPage, such as a full disk, which must stop the crawl */
+class OutputFailure extends Error {
+  constructor(readonly original: unknown) {
+    super((original as Error)?.message ?? String(original));
+    this.name = "OutputFailure";
+  }
 }
 
 export class CrawlConfigError extends Error {
@@ -179,7 +187,7 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
     ...options.fetcherOverrides,
   });
   const pool = createProxyPool(options.proxies ?? []);
-  const robots = createRobots({ fetcher, agentToken: token, proxyUrl: () => pool.next() });
+  const robots = createRobots({ fetcher, agentToken: token, proxyUrl: () => pool.next(), onProxyFailure: pool.reportFailure });
   const scheduler = createHostScheduler();
   const renderer =
     render === "never"
@@ -191,6 +199,9 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
   let inFlight = 0;
   let renderWarned = false;
   let fatal: unknown = null;
+  // Errors that must stop the whole crawl. Anything else only affects one page.
+  const isFatal = (err: unknown): boolean =>
+    err instanceof NoHealthyProxyError || (err instanceof RenderUnavailableError && render === "always") || err instanceof OutputFailure;
   const seen = new Set<string>(starts);
   const queue: { url: string; depth: number; attempts: number }[] = starts.map((url) => ({ url, depth: 0, attempts: 0 }));
 
@@ -210,7 +221,17 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
 
   const processOne = async (task: { url: string; depth: number; attempts: number }): Promise<void> => {
     const { url, depth } = task;
-    const rules = await robots.rulesFor(url);
+    let rules;
+    try {
+      rules = await robots.rulesFor(url);
+    } catch (err) {
+      // Every proxy tried for robots.txt failed; put the page back for later
+      if (err instanceof FetchError && err.details.proxyFailed && task.attempts < 2) {
+        queue.push({ ...task, attempts: task.attempts + 1 });
+        return;
+      }
+      throw err;
+    }
     if (!rules.isAllowed(url)) {
       issue({ url, depth, reason: "robots", message: rules.blockedReason ?? "Disallowed by robots.txt" });
       return;
@@ -252,7 +273,16 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
     }
 
     let html = res.body;
-    let page = extract(html, res.finalUrl, token);
+    let page;
+    try {
+      page = extract(html, res.finalUrl, token);
+    } catch (err) {
+      if (err instanceof ExtractError) {
+        issue({ url, depth, reason: "extract", code: err.code, message: err.message });
+        return;
+      }
+      throw err;
+    }
     let rendered = false;
 
     if (renderer && (render === "always" || page.looksClientRendered)) {
@@ -284,7 +314,7 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
     saved++;
 
     const chunks = options.chunk === false ? [] : chunkMarkdown(page.markdown, options.chunk || {});
-    await options.onPage?.({
+    const crawled: CrawledPage = {
       url,
       finalUrl: res.finalUrl,
       depth,
@@ -299,7 +329,12 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
       chunks,
       rendered,
       fetchedAt: new Date().toISOString(),
-    });
+    };
+    try {
+      await options.onPage?.(crawled);
+    } catch (err) {
+      throw new OutputFailure(err);
+    }
   };
 
   let stoppedBecause: CrawlSummary["stoppedBecause"] = "done";
@@ -330,7 +365,12 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
         inFlight++;
         const p: Promise<void> = processOne(task)
           .catch((err: unknown) => {
-            fatal ??= err;
+            if (isFatal(err)) {
+              fatal ??= err instanceof OutputFailure ? err.original : err;
+              return;
+            }
+            // One bad page never stops the crawl
+            issue({ url: task.url, depth: task.depth, reason: "error", message: (err as Error)?.message ?? String(err) });
           })
           .finally(() => {
             inFlight--;

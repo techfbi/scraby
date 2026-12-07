@@ -22,6 +22,8 @@ export interface RobotsOptions {
   /** Largest crawl delay we honour, in milliseconds */
   maxCrawlDelayMs?: number;
   proxyUrl?: () => string | undefined;
+  /** Told when a proxy fails while fetching robots.txt */
+  onProxyFailure?: (proxyUrl: string) => void;
 }
 
 // RFC 9309 says crawlers must read at least 500 KiB of a robots.txt file
@@ -44,13 +46,16 @@ export const createRobots = (options: RobotsOptions): Robots => {
   const cache = new Map<string, Promise<SiteRules>>();
   const maxDelay = options.maxCrawlDelayMs ?? 30_000;
 
-  const load = async (origin: string): Promise<SiteRules> => {
+  const load = async (origin: string, attempt = 0): Promise<SiteRules> => {
     const robotsUrl = `${origin}/robots.txt`;
+    // Picked outside the try, so "no working proxy left" stops the crawl
+    // instead of looking like a site that blocks us
+    const proxyUrl = options.proxyUrl?.();
     try {
       const res = await options.fetcher.fetch(robotsUrl, {
         accept: ["text/plain", "text/html", "application/octet-stream", ""],
         maxBytes: ROBOTS_MAX_BYTES,
-        proxyUrl: options.proxyUrl?.(),
+        proxyUrl,
         noRetry: true,
       });
       const robot = robotsParser(res.finalUrl, res.body);
@@ -69,6 +74,13 @@ export const createRobots = (options: RobotsOptions): Robots => {
       };
     } catch (err) {
       if (err instanceof FetchError) {
+        // A broken proxy says nothing about the site. Try another proxy, and
+        // if that keeps failing, throw so the result is not cached.
+        if (proxyUrl && err.details.proxyFailed) {
+          options.onProxyFailure?.(proxyUrl);
+          if (attempt < 2) return load(origin, attempt + 1);
+          throw err;
+        }
         const status = err.details.status ?? 0;
         if (err.code === "HTTP_STATUS" && status >= 400 && status < 500 && status !== 429) return allowAll();
         if (err.code === "UNSUPPORTED_TYPE") return allowAll();
@@ -86,6 +98,8 @@ export const createRobots = (options: RobotsOptions): Robots => {
     if (!rules) {
       rules = load(origin);
       cache.set(origin, rules);
+      // Failures are not remembered, the next page from this site tries again
+      rules.catch(() => cache.delete(origin));
     }
     return rules;
   };
