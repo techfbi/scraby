@@ -62,12 +62,16 @@ export interface RendererOptions {
   maxBytes?: number;
   /** Installed browser to use instead of the Playwright download, for example "chrome" or "msedge" */
   browserChannel?: string;
+  /** Most requests one page may make while rendering. Default 150. */
+  maxRequests?: number;
   /** Load a specific module, used by tests */
   loadModule?: () => Promise<PwModule>;
 }
 
 export interface RenderCall {
   proxyUrl?: string;
+  /** Checks redirects of the page itself, for example to keep it inside the crawl */
+  allowRedirect?: (url: string) => boolean | Promise<boolean>;
 }
 
 export interface Renderer {
@@ -93,6 +97,9 @@ const loadPlaywright = async (): Promise<PwModule> => {
 export const createRenderer = (options: RendererOptions): Renderer => {
   const timeoutMs = options.timeoutMs ?? 20_000;
   const maxBytes = options.maxBytes ?? 5 * 1024 * 1024;
+  // Whole page budget: the document plus scripts, styles and data it loads
+  const totalBytes = maxBytes * 4;
+  const maxRequests = options.maxRequests ?? 150;
   let browserPromise: Promise<PwBrowser> | null = null;
 
   const browser = (): Promise<PwBrowser> => {
@@ -141,16 +148,19 @@ export const createRenderer = (options: RendererOptions): Renderer => {
       let mainFrame: unknown = null;
       let navigated = false;
 
-      await context.route("**/*", async (route) => {
+      // Budgets for everything one page may pull in, so a page cannot make the
+      // crawler download without end through scripts it loads
+      let requests = 0;
+      let bytes = 0;
+
+      const handle = async (route: PwRoute): Promise<void> => {
         const req = route.request();
         const reqUrl = req.url();
 
-        if (reqUrl.startsWith("data:") || reqUrl.startsWith("blob:")) {
-          // Local to the page, no network involved. Playwright never routes these, kept for safety.
-          return route.abort();
-        }
+        if (!/^https?:/i.test(reqUrl)) return route.abort("blockedbyclient");
         if (req.method() !== "GET" || SKIPPED_TYPES.has(req.resourceType())) return route.abort("blockedbyclient");
 
+        const isMainNavigation = req.isNavigationRequest() && req.frame() === mainFrame && !navigated;
         if (req.isNavigationRequest()) {
           // Only the first top level navigation is allowed, so the page cannot leave.
           // Frames are refused. A later top level navigation gets 204 No Content,
@@ -160,13 +170,18 @@ export const createRenderer = (options: RendererOptions): Renderer => {
           navigated = true;
         }
 
+        if (++requests > maxRequests || bytes >= totalBytes) return route.abort("blockedbyclient");
+
         try {
           const res = await options.fetcher.fetch(reqUrl, {
             accept: ["*/*"],
-            maxBytes,
+            maxBytes: Math.min(maxBytes, totalBytes - bytes),
             proxyUrl: call.proxyUrl,
-            noRetry: !req.isNavigationRequest(),
+            noRetry: !isMainNavigation,
+            // The page itself must stay inside the crawl, like any other fetch
+            allowRedirect: isMainNavigation ? call.allowRedirect : undefined,
           });
+          bytes += res.bytes.length;
           // Redirects were already followed and checked by the fetcher
           await route.fulfill({ status: res.status, headers: res.headers, body: res.bytes });
         } catch (err) {
@@ -176,6 +191,11 @@ export const createRenderer = (options: RendererOptions): Renderer => {
           }
           await route.abort("blockedbyclient");
         }
+      };
+
+      await context.route("**/*", async (route) => {
+        // Errors here, for example when the page closed mid request, must not escape
+        await handle(route).catch(() => route.abort().catch(() => undefined));
       });
 
       page = await context.newPage();

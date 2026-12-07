@@ -287,7 +287,10 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
 
     if (renderer && (render === "always" || page.looksClientRendered)) {
       try {
-        html = await renderer.render(res.finalUrl, { proxyUrl });
+        html = await renderer.render(res.finalUrl, {
+          proxyUrl,
+          allowRedirect: async (next) => isInScope(next, scope) && (await robots.isAllowed(next)),
+        });
         page = extract(html, res.finalUrl, token);
         rendered = true;
       } catch (err) {

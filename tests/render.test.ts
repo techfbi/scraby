@@ -35,6 +35,13 @@ beforeAll(async () => {
       res.writeHead(200);
       res.end();
     },
+    "/greedy": html(`<main id="m">start</main><script>
+      for (let i = 0; i < 400; i++) fetch("/data.json?i=" + i).then(() => { window.done = (window.done || 0) + 1; }).catch(() => {});
+    </script>`),
+    "/moved": (_req, res) => {
+      res.writeHead(302, { location: "/outside" });
+      res.end();
+    },
     "/runaway": html(`<p>stay</p><script>setTimeout(() => { location.href = "http://169.254.169.254/"; }, 10);</script>`),
   });
   proxy = await startConnectProxy(site.port);
@@ -103,5 +110,25 @@ describe("renderer", () => {
   it("refuses to open internal addresses at all", async (ctx) => {
     if (!available) ctx.skip();
     await expect(renderer.render(`${site.url}/app`)).rejects.toMatchObject({ name: "FetchError" });
+  });
+
+  it("caps how many requests one page can make", async (ctx) => {
+    if (!available) ctx.skip();
+    const before = site.hits.filter((h) => h.startsWith("/data.json?i=")).length;
+    const r = createRenderer({ fetcher, userAgent: "scraby/test", browserChannel: CHANNEL, timeoutMs: 15_000, maxRequests: 20 });
+    try {
+      await r.render("http://site.test/greedy", { proxyUrl: proxy.url });
+    } finally {
+      await r.close();
+    }
+    const made = site.hits.filter((h) => h.startsWith("/data.json?i=")).length - before;
+    expect(made).toBeLessThanOrEqual(20);
+  });
+
+  it("checks redirects of the page itself", async (ctx) => {
+    if (!available) ctx.skip();
+    await expect(
+      renderer.render("http://site.test/moved", { proxyUrl: proxy.url, allowRedirect: () => false }),
+    ).rejects.toMatchObject({ name: "FetchError" });
   });
 });
