@@ -339,7 +339,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - **Character set comes from the `Content-Type` header,** with UTF-8 as the fallback. `<meta charset>` is not read yet.
 - **No logins.** Cookies are not stored and logged-in areas are not supported.
 - **Sitemaps are not used** to find pages yet.
-- **Proxy DNS check timing.** With a proxy, the proxy resolves hostnames itself. scraby checks the name just before each request, but a DNS answer that changes in that moment cannot be seen. See the [developer docs](docs/DEVELOPER.md#known-limits).
+- **Proxy DNS check timing.** With a proxy, the proxy resolves hostnames itself. scraby checks the name just before each request, but a DNS answer that changes in that moment cannot be seen. If you need a hard guarantee, use proxies that block internal addresses themselves.
 
 ## Troubleshooting
 
@@ -360,7 +360,16 @@ None of your proxies could reach the site. Check the list, or run without proxie
 
 ## Contributing
 
-Bug reports and pull requests are welcome. The [developer documentation](docs/DEVELOPER.md) covers how scraby is built, how to run the tests, and the conventions to follow.
+Bug reports and pull requests are welcome. To work on scraby:
+
+```bash
+git clone https://github.com/techfbi/scraby.git
+cd scraby
+npm install
+npm run check   # typecheck and the full test suite
+```
+
+Please add a test for every fix, and run `npm run check` before opening a pull request. The browser tests use an installed Chrome and skip themselves when none is found.
 
 ## License
 

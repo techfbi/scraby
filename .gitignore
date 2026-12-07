@@ -8,3 +8,5 @@ scraby-output/
 DEVLOG.md
 AGENTS.md
 CLAUDE.md
+# Developer guide, kept local only
+docs/DEVELOPER.md

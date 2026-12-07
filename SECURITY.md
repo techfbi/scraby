@@ -29,4 +29,4 @@ Examples of issues we want to hear about:
 - proxy credentials appearing in output, logs or error messages
 - a rendered page making requests that do not go through the guarded fetcher
 
-The design and its known limits are described in [docs/DEVELOPER.md](docs/DEVELOPER.md#security-model).
+The protections scraby already has are listed in the [Security section of the README](README.md#security).
