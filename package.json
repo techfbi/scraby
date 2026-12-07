@@ -30,7 +30,7 @@
     }
   },
   "bin": {
-    "scraby": "./dist/cli.js"
+    "scraby": "dist/cli.js"
   },
   "files": [
     "dist",
