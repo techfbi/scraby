@@ -81,6 +81,17 @@ describe("extract", () => {
     });
   });
 
+  it("drops permalink anchors from headings", () => {
+    const out = extract(
+      page(`<main><h1>Guide<a class="headerlink" href="#guide">¶</a></h1><h2 id="x">Setup <a href="#x">#</a></h2>
+        <h3><a href="/real">Real link heading</a></h3><p>${longText}</p></main>`),
+      "https://example.com/",
+    );
+    expect(out.markdown).toContain("# Guide\n");
+    expect(out.markdown).toContain("## Setup\n");
+    expect(out.markdown).toContain("### [Real link heading](https://example.com/real)");
+  });
+
   it("spots pages that are probably rendered by JavaScript", () => {
     expect(extract(page(`<div id="root"></div><script src="/app.js"></script>`), "https://e.com/").looksClientRendered).toBe(true);
     expect(extract(page(`<main><p>${longText}</p></main>`), "https://e.com/").looksClientRendered).toBe(false);
@@ -134,6 +145,11 @@ describe("chunkMarkdown", () => {
     // Each later chunk starts with words from the end of the previous one
     const firstEnd = chunks[0]!.text.slice(-30).split(" ").pop()!;
     expect(chunks[1]!.text).toContain(firstEnd);
+  });
+
+  it("keeps heading trails as plain text", () => {
+    const chunks = chunkMarkdown("# The [Guide](https://x.dev/g) **now**\n\nBody text.");
+    expect(chunks[0]?.headings).toEqual(["The Guide now"]);
   });
 
   it("returns nothing for empty input", () => {

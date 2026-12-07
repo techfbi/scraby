@@ -144,6 +144,12 @@ export const extract = (html: string, pageUrl: string, agentToken = "scraby"): E
   const appRoot = $("#root, #app, #__next, #__nuxt, [data-reactroot]").length > 0;
 
   $(NOISE).remove();
+  // Permalink anchors that docs generators put inside headings (¶, #, §, link icons)
+  $("a.headerlink, a.anchor, a.heading-anchor, a.hash-link, a[aria-hidden=true]").remove();
+  $("h1 a, h2 a, h3 a, h4 a, h5 a, h6 a").each((_i, el) => {
+    const label = $(el).text().trim();
+    if (label === "" || /^[¶#§🔗]$/u.test(label)) $(el).remove();
+  });
   $("*")
     .contents()
     .filter((_i, node) => node.type === "comment")

@@ -51,7 +51,13 @@ const toBlocks = (markdown: string): Block[] => {
       const level = (heading[1] as string).length;
       trail.length = Math.min(trail.length, level - 1);
       while (trail.length < level - 1) trail.push("");
-      trail.push((heading[2] as string).trim());
+      // Headings in the trail are plain text, so links keep only their label
+      trail.push(
+        (heading[2] as string)
+          .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+          .replace(/[*_`]/g, "")
+          .trim(),
+      );
       continue;
     }
     if (!line.trim()) {
