@@ -1,7 +1,7 @@
 export { crawl, agentTokenOf, CrawlConfigError } from "./crawler.js";
 export type { CrawlOptions, CrawledPage, CrawlIssue, CrawlSummary, IssueReason, RenderMode } from "./crawler.js";
 
-export { extract } from "./extract.js";
+export { extract, estimateDepth, ExtractError } from "./extract.js";
 export type { Extracted } from "./extract.js";
 
 export { chunkMarkdown } from "./chunk.js";
