@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { chunkMarkdown } from "../src/chunk.js";
+import { extract } from "../src/extract.js";
+
+const page = (body: string, head = "") =>
+  `<!doctype html><html lang="en"><head><title> Test  Page </title>${head}</head><body>${body}</body></html>`;
+
+const longText = "Scraby turns web pages into clean Markdown for retrieval. ".repeat(6);
+
+describe("extract", () => {
+  it("pulls title, description, language and main content", () => {
+    const out = extract(
+      page(
+        `<nav><a href="/home">Home</a></nav>
+         <header>Site header</header>
+         <main><h1>Guide</h1><p>${longText}</p><h2>Install</h2><pre><code>npm i scraby</code></pre></main>
+         <footer>Copyright</footer>
+         <script>alert(1)</script>`,
+        `<meta name="description" content="A  test page"><link rel="canonical" href="/canon?utm_source=x">`,
+      ),
+      "https://example.com/docs/",
+    );
+    expect(out.title).toBe("Test Page");
+    expect(out.description).toBe("A test page");
+    expect(out.lang).toBe("en");
+    expect(out.canonical).toBe("https://example.com/canon");
+    expect(out.markdown).toContain("# Guide");
+    expect(out.markdown).toContain("## Install");
+    expect(out.markdown).toContain("npm i scraby");
+    expect(out.markdown).not.toContain("Site header");
+    expect(out.markdown).not.toContain("Copyright");
+    expect(out.markdown).not.toContain("alert");
+    expect(out.wordCount).toBeGreaterThan(50);
+  });
+
+  it("collects links from the whole page, absolute and unique, skipping nofollow", () => {
+    const out = extract(
+      page(`<nav><a href="/a">A</a></nav><p><a href="b#x">B</a><a href="/a">A again</a>
+        <a href="https://other.com/c">C</a><a rel="nofollow ugc" href="/spam">spam</a>
+        <a href="javascript:alert(1)">js</a><a href="mailto:x@y.z">mail</a></p>`),
+      "https://example.com/dir/page",
+    );
+    expect(out.links).toEqual(["https://example.com/a", "https://example.com/dir/b", "https://other.com/c"]);
+  });
+
+  it("honours <base href> but only for web URLs", () => {
+    expect(extract(page(`<a href="x">x</a>`, `<base href="https://cdn.example.com/root/">`), "https://example.com/").links).toEqual([
+      "https://cdn.example.com/root/x",
+    ]);
+    expect(extract(page(`<a href="x">x</a>`, `<base href="javascript:alert(1)//">`), "https://example.com/a/").links).toEqual([
+      "https://example.com/a/x",
+    ]);
+  });
+
+  it("keeps Markdown output free of unsafe links and inline data images", () => {
+    const out = extract(
+      page(`<main><p>${longText}</p>
+        <p><a href="javascript:alert(1)">click me</a> and <a href="/ok">ok</a></p>
+        <img src="data:image/png;base64,AAAA" alt="inline"><img src="/pic.png" alt="real [pic]"></main>`),
+      "https://example.com/",
+    );
+    expect(out.markdown).toContain("click me");
+    expect(out.markdown).not.toMatch(/javascript:/i);
+    expect(out.markdown).toContain("[ok](https://example.com/ok)");
+    expect(out.markdown).not.toContain("data:image");
+    expect(out.markdown).toContain("![real  pic](https://example.com/pic.png)");
+  });
+
+  it("reads robots meta directives for all bots and for scraby", () => {
+    expect(extract(page("hi", `<meta name="robots" content="noindex, follow">`), "https://e.com/").robots).toEqual({
+      noindex: true,
+      nofollow: false,
+    });
+    expect(extract(page("hi", `<meta name="scraby" content="none">`), "https://e.com/").robots).toEqual({
+      noindex: true,
+      nofollow: true,
+    });
+    expect(extract(page("hi", `<meta name="otherbot" content="none">`), "https://e.com/").robots).toEqual({
+      noindex: false,
+      nofollow: false,
+    });
+  });
+
+  it("spots pages that are probably rendered by JavaScript", () => {
+    expect(extract(page(`<div id="root"></div><script src="/app.js"></script>`), "https://e.com/").looksClientRendered).toBe(true);
+    expect(extract(page(`<main><p>${longText}</p></main>`), "https://e.com/").looksClientRendered).toBe(false);
+  });
+
+  it("copes with broken and hostile HTML", () => {
+    const nasty = `<div><p>unclosed <b>bold <i>${"<div>".repeat(2000)}deep</p><!-- comment --><scr<script>ipt>x</script>`;
+    const out = extract(nasty, "https://e.com/");
+    expect(out.markdown).toContain("deep");
+    expect(out.markdown).not.toContain("comment");
+  });
+});
+
+describe("chunkMarkdown", () => {
+  const md = [
+    "# Guide",
+    "",
+    "Intro paragraph.",
+    "",
+    "## Install",
+    "",
+    "Run the installer.",
+    "",
+    "```bash",
+    "npm i scraby",
+    "",
+    "scraby --help",
+    "```",
+    "",
+    "### Windows",
+    "",
+    "Use PowerShell.",
+    "",
+    "## Usage",
+    "",
+    "Call it.",
+  ].join("\n");
+
+  it("keeps heading trails and never mixes sections", () => {
+    const chunks = chunkMarkdown(md, { maxChars: 500, overlap: 0 });
+    expect(chunks.map((c) => c.headings)).toEqual([["Guide"], ["Guide", "Install"], ["Guide", "Install", "Windows"], ["Guide", "Usage"]]);
+    expect(chunks[1]?.text).toContain("npm i scraby\n\nscraby --help");
+    expect(chunks.map((c) => c.index)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("respects the size limit on long sections and adds overlap", () => {
+    const long = `# Big\n\n${Array.from({ length: 40 }, (_, i) => `Sentence number ${i} talks about crawling politely.`).join(" ")}`;
+    const chunks = chunkMarkdown(long, { maxChars: 400, overlap: 80 });
+    expect(chunks.length).toBeGreaterThan(3);
+    for (const c of chunks) expect(c.chars).toBeLessThanOrEqual(400 + 10);
+    // Each later chunk starts with words from the end of the previous one
+    const firstEnd = chunks[0]!.text.slice(-30).split(" ").pop()!;
+    expect(chunks[1]!.text).toContain(firstEnd);
+  });
+
+  it("returns nothing for empty input", () => {
+    expect(chunkMarkdown("")).toEqual([]);
+    expect(chunkMarkdown("\n\n   \n")).toEqual([]);
+  });
+});
