@@ -195,7 +195,9 @@ export interface Fetcher {
 }
 
 export const createFetcher = (options: FetcherOptions): Fetcher => {
-  const cfg = { ...DEFAULTS, ...options };
+  // Undefined values must not overwrite defaults, so drop them before merging
+  const defined = Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) as FetcherOptions;
+  const cfg = { ...DEFAULTS, ...defined };
   const allowPrivate = cfg.allowPrivateNetwork ?? false;
   const sleep = cfg.sleep ?? defaultSleep;
 

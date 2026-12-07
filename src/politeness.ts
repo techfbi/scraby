@@ -75,7 +75,7 @@ export const createRobots = (options: RobotsOptions): Robots => {
         if (err.code === "TOO_LARGE") return blockAll("robots.txt is too large to read");
         return blockAll(`robots.txt unavailable (${err.code}${status ? ` ${status}` : ""})`);
       }
-      return blockAll("robots.txt unavailable");
+      return blockAll(`robots.txt unavailable: ${(err as Error)?.message ?? String(err)}`);
     }
   };
 

@@ -204,6 +204,14 @@ describe("fetcher", () => {
   });
 });
 
+describe("options", () => {
+  it("ignores options passed as undefined instead of losing the defaults", async () => {
+    const f = createFetcher({ userAgent: "scraby-test", allowPrivateNetwork: true, timeoutMs: undefined, maxBytes: undefined, retries: undefined });
+    expect((await f.fetch(`${server.url}/ok`)).body).toBe("<h1>hello</h1>");
+    await f.close();
+  });
+});
+
 describe("helpers", () => {
   it("redacts proxy credentials", () => {
     expect(redactProxy("http://bob:secret@proxy.example:8080")).toBe("http://****:****@proxy.example:8080");
