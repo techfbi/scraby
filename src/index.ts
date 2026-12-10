@@ -25,3 +25,6 @@ export type { OutputFormat, Writer } from "./output.js";
 export { isBlockedAddress, assertHostAllowed, BlockedAddressError } from "./guard.js";
 export { normalizeUrl, globToRegExp, isInScope, urlToRelativePath } from "./url.js";
 export { VERSION, DEFAULT_USER_AGENT } from "./version.js";
+
+export { startUiServer } from "./ui/server.js";
+export type { UiServer, UiServerOptions } from "./ui/server.js";
