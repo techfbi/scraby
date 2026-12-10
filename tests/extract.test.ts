@@ -159,6 +159,25 @@ describe("chunkMarkdown", () => {
 });
 
 describe("hostile input", () => {
+  it("links the heading of a card instead of wrapping the whole block in a link", () => {
+    const card = (slug: string, name: string) =>
+      `<li><a href="/foods/${slug}"><img src="https://cdn.example.com/${slug}.png" alt="${name}"><h3>${name}</h3><p>162 kcal per 100 g</p><p>P 7.8 g</p></a></li>`;
+    const out = extract(page(`<main><h1>Foods</h1><p>${longText}</p><ul>${card("ampesi", "Ampesi")}${card("banku", "Banku")}</ul></main>`), "https://example.com/");
+    expect(out.markdown).toContain("### [Ampesi](https://example.com/foods/ampesi)");
+    expect(out.markdown).toContain("### [Banku](https://example.com/foods/banku)");
+    expect(out.markdown).toContain("![Ampesi](https://cdn.example.com/ampesi.png)");
+    expect(out.markdown).toContain("162 kcal per 100 g");
+    // No dangling brackets from a link wrapped around blocks
+    expect(out.markdown).not.toMatch(/^\s*(?:-\s+)?\[\s*$/m);
+    expect(out.markdown).not.toContain("g](https://example.com/foods");
+  });
+
+  it("links the first text line of a block link without a heading", () => {
+    const out = extract(page(`<main><p>${longText}</p><a href="/post"><div>Read the post</div><div>More text</div></a></main>`), "https://example.com/");
+    expect(out.markdown).toContain("[Read the post](https://example.com/post)");
+    expect(out.markdown).toContain("More text");
+  });
+
   it("refuses absurdly deep nesting quickly instead of hanging", () => {
     const start = Date.now();
     expect(() => extract(`<main>${"<div>".repeat(1_000_000)}deep</main>`, "https://e.com/")).toThrow(ExtractError);

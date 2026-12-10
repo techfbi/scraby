@@ -82,11 +82,37 @@ const createTurndown = (): TurndownService => {
       const href = (node as unknown as { getAttribute: (n: string) => string | null }).getAttribute("href") ?? "";
       const text = content.trim();
       if (!text) return "";
-      if (!SAFE_LINK.test(href)) return text;
-      return `[${text}](${href.replace(/[()\s]/g, (c) => encodeURIComponent(c))})`;
+      const isBlock = text.includes("\n");
+      if (!SAFE_LINK.test(href)) return isBlock ? `\n\n${text}\n\n` : text;
+      const target = href.replace(/[()\s]/g, (c) => encodeURIComponent(c));
+      return isBlock ? `\n\n${linkBlock(text, target)}\n\n` : `[${text}](${target})`;
     },
   });
   return td;
+};
+
+// A line that holds only an image, possibly inside a link
+const IMAGE_ONLY = /^\[?!\[[^\]]*\]\([^)]*\)(?:\]\([^)]*\))?$/;
+const LINE_PREFIX = /^(\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*)?)(.*)$/;
+
+/**
+ * Cards on many sites wrap a whole block (image, heading, text) in one link.
+ * Markdown links cannot hold blocks, so wrapping it in [...] gives broken
+ * output. Instead, link the heading, or else the first line of text, and keep
+ * the rest of the block as it is.
+ */
+const linkBlock = (block: string, href: string): string => {
+  const lines = block.split("\n");
+  const usable = (line: string): boolean => {
+    const body = (LINE_PREFIX.exec(line)?.[2] ?? "").trim();
+    return body.length > 0 && !IMAGE_ONLY.test(body) && !body.includes("](");
+  };
+  let pick = lines.findIndex((line) => /^#{1,6}\s/.test(line) && usable(line));
+  if (pick < 0) pick = lines.findIndex(usable);
+  if (pick < 0) return `${block}\n\n[${href}](${href})`;
+  const [, prefix = "", body = ""] = LINE_PREFIX.exec(lines[pick] as string) ?? [];
+  lines[pick] = `${prefix}[${body.trim()}](${href})`;
+  return lines.join("\n");
 };
 
 const turndown = createTurndown();
