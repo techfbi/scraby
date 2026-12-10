@@ -199,6 +199,8 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     });
+    // Send headers now, so the page knows the crawl started before the first page arrives
+    res.flushHeaders();
 
     // Waits for the socket to drain, so a slow browser slows the crawl
     // instead of piling pages up in memory
@@ -216,6 +218,7 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
       });
 
     try {
+      await send({ type: "start", url: request.url });
       const summary = await crawl({
         startUrls: [request.url],
         maxDepth: request.depth,
