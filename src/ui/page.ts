@@ -215,6 +215,7 @@ a { color: var(--accent); }
 .spinner { width: 28px; height: 28px; margin: 0 auto 16px; border-radius: 50%; border: 3px solid var(--surface-2); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .nothing { text-align: left; max-width: 640px; margin: 0 auto; }
+.nothing p { margin: 0; max-width: none; }
 .nothing ul { padding-left: 0; list-style: none; margin: 16px 0; }
 .nothing li { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; display: grid; gap: 4px; }
 .nothing .btn { margin-top: 4px; justify-self: start; }
@@ -259,6 +260,7 @@ a { color: var(--accent); }
 .prose pre { font-size: 14px; line-height: 1.55; padding: 16px 18px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--border); overflow-x: auto; }
 .prose pre code { padding: 0; background: none; font-size: 1em; }
 .prose img { max-width: 100%; height: auto; border-radius: 8px; display: block; margin: 1.4em auto; }
+.prose li img { margin: 0.2em 0 0.4em; max-width: min(100%, 320px); }
 .prose hr { border: 0; border-top: 1px solid var(--border); margin: 2.2em 0; }
 .prose table { width: 100%; border-collapse: collapse; font: 14px/1.5 var(--sans); margin: 1.4em 0; display: block; overflow-x: auto; }
 .prose th, .prose td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
@@ -600,6 +602,7 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
     b.appendChild(el("span", "pi-depth", "d" + page.depth));
     b.appendChild(el("span", "pi-path", pathOf(page.finalUrl)));
     b.title = page.finalUrl;
+    b.addEventListener("animationend", function () { b.classList.remove("fresh"); }, { once: true });
     li.appendChild(b);
     li.hidden = !matches(page, byId("filter").value);
     byId("page-list").appendChild(li);
