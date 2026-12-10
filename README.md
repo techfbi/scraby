@@ -17,6 +17,7 @@ scraby reads a site the way a careful person would: it follows robots.txt, waits
 - [Features](#features)
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Web interface](#web-interface)
 - [Output](#output)
 - [Command line options](#command-line-options)
 - [Using it as a library](#using-it-as-a-library)
@@ -100,6 +101,36 @@ Saved 2 pages to /home/me/scraby-output in 3.1s. Skipped: 1 robots.
 ```
 
 Press **Ctrl+C** once to stop after the pages in flight are saved, or twice to quit at once.
+
+## Web interface
+
+Prefer clicking to typing? Start the web interface:
+
+```bash
+scraby ui
+```
+
+It opens a page in your browser. Paste a link, press **Crawl**, and pages appear on the left as they are saved. Each one opens in a clean reader view. You can also:
+
+- switch to the raw **Markdown** or the **Chunks** a RAG pipeline would get
+- filter pages by title or address, and move between them with <kbd>j</kbd> / <kbd>k</kbd>
+- copy or download one page, or export everything as `.md` or `.jsonl`
+- see why pages were skipped, in plain language, with a one click retry when a site redirects to another host (for example `example.com` to `www.example.com`)
+
+**Options** sets the depth, the page limit (up to 500), subdomains and JavaScript rendering. The same politeness and security rules as the command line apply.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-p, --port <n>` | `7357` | Port on `127.0.0.1`. If the default is taken, a free port is used. |
+| `--no-open` | | Print the address instead of opening the browser. |
+| `--browser <channel>` | | Installed browser for JavaScript rendering, such as `chrome` or `msedge`. |
+| `--proxies <file>` | | Proxy list, as for the command line. |
+| `--user-agent <ua>` | `scraby/<version> (+repo)` | User-Agent header. |
+| `--allow-private-network` | off | Allow crawling localhost and private networks. Only for your own sites. |
+
+Press **Ctrl+C** in the terminal to stop it.
+
+The interface only listens on your own machine (`127.0.0.1`). Other websites open in your browser cannot use it: every request needs a random key that only the interface page knows, and requests made under any other host name are refused.
 
 ## Output
 
@@ -330,6 +361,7 @@ Crawlers fetch content that strangers control, so scraby treats every response a
 - **Time limits.** Each request has a time limit, and pages built to make parsers hang (long whitespace runs, extreme nesting) are capped or refused.
 - **Safe file names.** Output files are named from URLs in a way that cannot escape the output folder, whatever the URL contains.
 - **Safe Markdown links.** `javascript:` and other unsafe links are dropped from the Markdown output.
+- **Local only web interface.** `scraby ui` listens on `127.0.0.1` only, needs a per run random key on every request, refuses other host names (DNS rebinding) and cross-site requests, and shows crawled pages under a strict Content-Security-Policy with any raw HTML escaped.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
