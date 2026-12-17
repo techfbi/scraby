@@ -68,6 +68,8 @@ export interface CrawledPage {
   wordCount: number;
   links: string[];
   chunks: Chunk[];
+  /** schema.org items embedded in the page as JSON-LD, such as JobPosting or Article */
+  structured: Record<string, unknown>[];
   rendered: boolean;
   fetchedAt: string;
 }
@@ -330,6 +332,7 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
       wordCount: page.wordCount,
       links: page.links,
       chunks,
+      structured: page.structured,
       rendered,
       fetchedAt: new Date().toISOString(),
     };

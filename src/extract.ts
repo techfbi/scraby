@@ -17,7 +17,71 @@ export interface Extracted {
   robots: { noindex: boolean; nofollow: boolean };
   /** Little text but signs of a JavaScript app; a browser render may help */
   looksClientRendered: boolean;
+  /** schema.org items the page embeds as JSON-LD, flattened from @graph, size capped */
+  structured: Record<string, unknown>[];
 }
+
+// Caps for embedded JSON-LD, which pages control: blocks read, size of each,
+// items kept, and how deep and wide the kept data may be
+const JSONLD_MAX_BLOCKS = 20;
+const JSONLD_MAX_BLOCK_CHARS = 512 * 1024;
+const JSONLD_MAX_ITEMS = 50;
+const JSONLD_MAX_DEPTH = 6;
+const JSONLD_MAX_ARRAY = 25;
+const JSONLD_MAX_STRING = 10_000;
+
+/** Copies JSON-LD data with limits on depth, array length and string length */
+const pruneJson = (value: unknown, depth: number): unknown => {
+  if (typeof value === "string") return value.length > JSONLD_MAX_STRING ? value.slice(0, JSONLD_MAX_STRING) : value;
+  if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
+  if (depth >= JSONLD_MAX_DEPTH) return undefined;
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, JSONLD_MAX_ARRAY)
+      .map((v) => pruneJson(v, depth + 1))
+      .filter((v) => v !== undefined);
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 100)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      const pruned = pruneJson(v, depth + 1);
+      if (pruned !== undefined) out[k] = pruned;
+    }
+    return out;
+  }
+  return undefined;
+};
+
+const readJsonLd = ($: cheerio.CheerioAPI): Record<string, unknown>[] => {
+  const items: Record<string, unknown>[] = [];
+  const push = (node: unknown): void => {
+    if (items.length >= JSONLD_MAX_ITEMS || !node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const n of node) push(n);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    if (Array.isArray(obj["@graph"])) {
+      push(obj["@graph"]);
+      return;
+    }
+    const pruned = pruneJson(obj, 0);
+    if (pruned && typeof pruned === "object" && !Array.isArray(pruned)) items.push(pruned as Record<string, unknown>);
+  };
+  $('script[type="application/ld+json" i]')
+    .slice(0, JSONLD_MAX_BLOCKS)
+    .each((_i, el) => {
+      const raw = $(el).text();
+      if (raw.length > JSONLD_MAX_BLOCK_CHARS) return;
+      try {
+        push(JSON.parse(raw));
+      } catch {
+        // Broken JSON-LD is common; ignore that block
+      }
+    });
+  return items;
+};
 
 // Parts of a page that are never main content
 const NOISE = [
@@ -251,6 +315,8 @@ export const extract = (html: string, pageUrl: string, agentToken = "scraby"): E
 
   const scriptCount = $("script").length;
   const appRoot = $("#root, #app, #__next, #__nuxt, [data-reactroot]").length > 0;
+  // Read before noise removal, which drops every script tag
+  const structured = readJsonLd($);
 
   $(NOISE).remove();
   // Permalink anchors that docs generators put inside headings (¶, #, §, link icons)
@@ -302,5 +368,6 @@ export const extract = (html: string, pageUrl: string, agentToken = "scraby"): E
     links,
     robots,
     looksClientRendered: text.length < MIN_MAIN_TEXT && (appRoot || scriptCount > 3),
+    structured,
   };
 };

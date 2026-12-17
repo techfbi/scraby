@@ -159,6 +159,39 @@ describe("chunkMarkdown", () => {
 });
 
 describe("hostile input", () => {
+  it("reads embedded JSON-LD, flattening @graph and skipping broken blocks", () => {
+    const job = { "@context": "https://schema.org", "@type": "JobPosting", title: "Data Analyst", validThrough: "2027-02-15T23:59:00+01:00" };
+    const graph = { "@graph": [{ "@type": "WebPage", name: "Page" }, { "@type": "Article", headline: "Big news" }] };
+    const out = extract(
+      page(
+        `<main><p>${longText}</p></main>` +
+          `<script type="application/ld+json">${JSON.stringify(job)}</script>` +
+          `<script type="application/ld+json">${JSON.stringify(graph)}</script>` +
+          `<script type="application/ld+json">{ not json</script>`,
+      ),
+      "https://example.com/",
+    );
+    expect(out.structured.map((s) => s["@type"])).toEqual(["JobPosting", "WebPage", "Article"]);
+    expect(out.structured[0]).toMatchObject({ title: "Data Analyst", validThrough: "2027-02-15T23:59:00+01:00" });
+    expect(out.markdown).not.toContain("Data Analyst");
+  });
+
+  it("caps hostile JSON-LD in depth, width and size", () => {
+    let deep: Record<string, unknown> = { leaf: true };
+    for (let i = 0; i < 50; i++) deep = { child: deep };
+    const wide = { "@type": "Thing", list: Array.from({ length: 1000 }, (_, i) => i), text: "x".repeat(50_000), deep };
+    const many = Array.from({ length: 200 }, (_, i) => ({ "@type": "Thing", n: i }));
+    const out = extract(
+      page(`<main><p>${longText}</p></main><script type="application/ld+json">${JSON.stringify([wide, ...many])}</script>`),
+      "https://example.com/",
+    );
+    expect(out.structured.length).toBe(50);
+    const first = out.structured[0] as { list: unknown[]; text: string };
+    expect(first.list.length).toBe(25);
+    expect(first.text.length).toBe(10_000);
+    expect(JSON.stringify(first)).not.toContain("leaf");
+  });
+
   it("links the heading of a card instead of wrapping the whole block in a link", () => {
     const card = (slug: string, name: string) =>
       `<li><a href="/foods/${slug}"><img src="https://cdn.example.com/${slug}.png" alt="${name}"><h3>${name}</h3><p>162 kcal per 100 g</p><p>P 7.8 g</p></a></li>`;

@@ -18,6 +18,7 @@ const page = (url: string, over: Partial<CrawledPage> = {}): CrawledPage => ({
   wordCount: 2,
   links: [],
   chunks: [{ index: 0, headings: ["Hello"], text: "World", chars: 5 }],
+  structured: [],
   rendered: false,
   fetchedAt: "2026-12-07T00:00:00.000Z",
   ...over,
