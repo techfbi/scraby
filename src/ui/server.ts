@@ -1,7 +1,9 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { AiError, createAiClient, keyFor, PROVIDERS, type AiClient, type AiProvider } from "../ai.js";
 import { crawl, CrawlConfigError, type CrawledPage, type CrawlIssue, type CrawlOptions, type RenderMode } from "../crawler.js";
+import { createFieldExtractor, parseFieldSpecs, type FieldExtractor, type FieldSpec } from "../fields.js";
 import { RenderUnavailableError } from "../render.js";
 import { VERSION } from "../version.js";
 import { renderMarkdown } from "./markdown.js";
@@ -27,8 +29,14 @@ export interface UiServerOptions {
   proxies?: string[];
   /** Crawls that may run at the same time. Default 2. */
   maxConcurrentCrawls?: number;
+  /** Where AI keys are read from (only SCRABY_ names). Default process.env. */
+  env?: NodeJS.ProcessEnv;
   /** Test hook, merged into every crawl */
   crawlOverrides?: Partial<CrawlOptions>;
+  /** Test hook: other base URLs for AI providers, by provider id */
+  aiBaseUrls?: Record<string, string>;
+  /** Test hook for the AI clients */
+  aiClientOverrides?: { sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; rpm?: number };
 }
 
 export interface UiServer {
@@ -37,7 +45,16 @@ export interface UiServer {
   close: () => Promise<void>;
 }
 
-export const UI_LIMITS = { maxDepth: 5, maxPages: 500, maxBodyBytes: 16 * 1024 } as const;
+export const UI_LIMITS = { maxDepth: 5, maxPages: 500, maxBodyBytes: 16 * 1024, maxFieldsText: 4000, maxInstructions: 1000 } as const;
+
+export interface ExtractRequest {
+  fields: FieldSpec[];
+  instructions: string;
+  /** null means no AI: only the page address and embedded data are used */
+  provider: string | null;
+  model: string | null;
+  onlyListings: boolean;
+}
 
 interface CrawlRequest {
   url: string;
@@ -45,6 +62,7 @@ interface CrawlRequest {
   maxPages: number;
   subdomains: boolean;
   render: RenderMode;
+  extract: ExtractRequest | null;
 }
 
 class BadRequest extends Error {
@@ -105,7 +123,24 @@ export const parseCrawlRequest = (body: string): CrawlRequest => {
     maxPages: intField(data.maxPages, "maxPages", 50, 1, UI_LIMITS.maxPages),
     subdomains: data.subdomains === true,
     render,
+    extract: parseExtract(data.extract),
   };
+};
+
+const parseExtract = (value: unknown): ExtractRequest | null => {
+  if (value === undefined || value === null || value === false) return null;
+  if (typeof value !== "object") throw new BadRequest(400, "extract must be an object");
+  const e = value as Record<string, unknown>;
+  const fieldsText = typeof e.fields === "string" ? e.fields : "";
+  if (fieldsText.length > UI_LIMITS.maxFieldsText) throw new BadRequest(400, "The field list is too long");
+  const fields = parseFieldSpecs(fieldsText);
+  if (fields.length === 0) throw new BadRequest(400, "List at least one field to extract, for example: Title, Closing date, Link");
+  const instructions = typeof e.instructions === "string" ? e.instructions.trim() : "";
+  if (instructions.length > UI_LIMITS.maxInstructions) throw new BadRequest(400, "The extra instructions are too long");
+  const provider = typeof e.provider === "string" && e.provider ? e.provider : null;
+  if (provider !== null && !PROVIDERS[provider]) throw new BadRequest(400, `Unknown AI provider "${provider}"`);
+  const model = typeof e.model === "string" && e.model.trim() ? e.model.trim().slice(0, 200) : null;
+  return { fields, instructions, provider, model, onlyListings: e.onlyListings !== false };
 };
 
 const sameToken = (given: string | string[] | undefined, expected: Buffer): boolean => {
@@ -144,6 +179,61 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
   const running = new Set<AbortController>();
   let port = 0;
 
+  const env = options.env ?? process.env;
+
+  /** One client per provider, so pacing is shared across crawls */
+  const aiClients = new Map<string, AiClient>();
+  const aiClientFor = (provider: AiProvider): AiClient => {
+    let client = aiClients.get(provider.id);
+    if (!client) {
+      client = createAiClient({
+        provider,
+        apiKey: keyFor(provider, env),
+        baseUrl: options.aiBaseUrls?.[provider.id],
+        ...options.aiClientOverrides,
+      });
+      aiClients.set(provider.id, client);
+    }
+    return client;
+  };
+
+  const authorized = (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
+    if (!sameToken(req.headers["x-scraby-token"], tokenBytes)) {
+      sendJson(res, 403, { error: "Missing or wrong token. Reload the page." });
+      return false;
+    }
+    const site = req.headers["sec-fetch-site"];
+    if (site && site !== "same-origin") {
+      sendJson(res, 403, { error: "Cross-site requests are not allowed" });
+      return false;
+    }
+    return true;
+  };
+
+  /** Which AI providers can be used. Never includes the keys themselves. */
+  const aiStatus = (res: http.ServerResponse): void =>
+    sendJson(res, 200, {
+      providers: Object.values(PROVIDERS).map((p) => ({
+        id: p.id,
+        label: p.label,
+        keyEnv: p.keyEnv,
+        keyUrl: p.keyUrl,
+        configured: p.keyEnv ? keyFor(p, env) !== null : true,
+      })),
+    });
+
+  const aiModels = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
+    const id = new URL(req.url ?? "/", "http://local").searchParams.get("provider") ?? "";
+    const provider = PROVIDERS[id];
+    if (!provider) return sendJson(res, 400, { error: "Unknown AI provider" });
+    try {
+      const models = await aiClientFor(provider).listModels();
+      sendJson(res, 200, { models, preferred: provider.preferModel(models) ?? null });
+    } catch (err) {
+      sendJson(res, err instanceof AiError && err.code === "NO_KEY" ? 400 : 502, { error: (err as Error).message });
+    }
+  };
+
   const allowedHost = (host: string | undefined): boolean => {
     const h = (host ?? "").toLowerCase();
     return h === `127.0.0.1:${port}` || h === `localhost:${port}`;
@@ -172,18 +262,42 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
     res.end(uiPage({ nonce, token, version: VERSION }));
   };
 
+  /** Sets up field extraction for one crawl; the model is picked automatically when none is given */
+  const prepareExtractor = async (
+    spec: ExtractRequest,
+  ): Promise<{ extractor: FieldExtractor; provider: string | null; model: string | null }> => {
+    if (!spec.provider) {
+      return { extractor: createFieldExtractor({ fields: spec.fields, onlyListings: spec.onlyListings }), provider: null, model: null };
+    }
+    const provider = PROVIDERS[spec.provider] as AiProvider;
+    const client = aiClientFor(provider);
+    let model = spec.model;
+    if (!model) {
+      model = provider.preferModel(await client.listModels()) ?? null;
+      if (!model) throw new BadRequest(400, `${provider.label} offered no model to use. Pick one in Options.`);
+    }
+    const extractor = createFieldExtractor({
+      fields: spec.fields,
+      instructions: spec.instructions,
+      onlyListings: spec.onlyListings,
+      ai: { client, model, maxPageChars: provider.maxPageChars },
+    });
+    return { extractor, provider: provider.label, model };
+  };
+
   const runCrawl = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-    if (!sameToken(req.headers["x-scraby-token"], tokenBytes)) return sendJson(res, 403, { error: "Missing or wrong token. Reload the page." });
-    const site = req.headers["sec-fetch-site"];
-    if (site && site !== "same-origin") return sendJson(res, 403, { error: "Cross-site requests are not allowed" });
+    if (!authorized(req, res)) return;
     if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return sendJson(res, 415, { error: "Send JSON" });
     if (running.size >= maxCrawls) return sendJson(res, 429, { error: "Another crawl is still running. Stop it or wait for it to finish." });
 
     let request: CrawlRequest;
+    let extraction: Awaited<ReturnType<typeof prepareExtractor>> | null = null;
     try {
       request = parseCrawlRequest(await readBody(req, UI_LIMITS.maxBodyBytes));
+      if (request.extract) extraction = await prepareExtractor(request.extract);
     } catch (err) {
       if (err instanceof BadRequest) return sendJson(res, err.status, { error: err.message });
+      if (err instanceof AiError) return sendJson(res, err.code === "NO_KEY" || err.code === "AUTH" ? 400 : 502, { error: err.message });
       throw err;
     }
 
@@ -217,8 +331,46 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
         res.on("close", done);
       });
 
+    // Field extraction runs beside the crawl, two pages at a time, so slow
+    // AI answers do not hold up fetching. The AI client paces its own calls.
+    const pending: Promise<void>[] = [];
+    let active = 0;
+    const waiting: (() => void)[] = [];
+    const extractFields = (page: CrawledPage): void => {
+      if (!extraction) return;
+      const { extractor } = extraction;
+      const task = (async () => {
+        // A finished task hands its slot straight to the next waiting one
+        if (active >= 2) await new Promise<void>((resolve) => waiting.push(resolve));
+        else active++;
+        try {
+          if (controller.signal.aborted) return;
+          const result = await extractor(page, controller.signal);
+          await send({ type: "fields", result });
+        } catch (err) {
+          if (!(err instanceof AiError && err.code === "ABORTED")) {
+            await send({ type: "fields", result: { url: page.finalUrl, values: {}, sources: {}, listing: null, error: (err as Error)?.message ?? String(err) } });
+          }
+        } finally {
+          const next = waiting.shift();
+          if (next) next();
+          else active--;
+        }
+      })();
+      pending.push(task);
+    };
+
     try {
       await send({ type: "start", url: request.url });
+      if (extraction && request.extract) {
+        await send({
+          type: "extract",
+          fields: request.extract.fields,
+          provider: extraction.provider,
+          model: extraction.model,
+          onlyListings: request.extract.onlyListings,
+        });
+      }
       const summary = await crawl({
         startUrls: [request.url],
         maxDepth: request.depth,
@@ -232,6 +384,7 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
         signal: controller.signal,
         onPage: async (page) => {
           await send({ type: "page", page: toUiPage(page) });
+          extractFields(page);
         },
         onIssue: (issue: CrawlIssue) => {
           void send({ type: "issue", issue });
@@ -241,6 +394,8 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
         },
         ...options.crawlOverrides,
       });
+      if (pending.length) await send({ type: "log", message: "Crawl finished, extracting the last pages…" });
+      await Promise.allSettled(pending);
       await send({ type: "done", summary });
     } catch (err) {
       const known = err instanceof CrawlConfigError || err instanceof RenderUnavailableError;
@@ -261,6 +416,14 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
     }
     const path = (req.url ?? "/").split("?")[0];
     if (path === "/" && (req.method === "GET" || req.method === "HEAD")) return servePage(res);
+    if (path === "/api/ai" && req.method === "GET") {
+      if (authorized(req, res)) aiStatus(res);
+      return;
+    }
+    if (path === "/api/ai/models" && req.method === "GET") {
+      if (authorized(req, res)) aiModels(req, res).catch(() => sendJson(res, 500, { error: "Server error" }));
+      return;
+    }
     if (path === "/api/crawl") {
       if (req.method !== "POST") return sendJson(res, 405, { error: "Use POST" });
       runCrawl(req, res).catch((err: unknown) => {

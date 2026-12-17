@@ -13,6 +13,8 @@ const article = (title: string, links: string[], head = "") =>
       `${links.map((l) => `<a href="${l}">${l}</a>`).join(" ")}</main></body></html>`,
   );
 
+const ld = (data: unknown) => `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+
 let site: TestServer;
 let ui: UiServer | null = null;
 
@@ -21,6 +23,12 @@ beforeAll(async () => {
     "/": article("Home", ["/a", "/private"]),
     "/a": article("Page A", []),
     "/private": article("Private", [], `<meta name="robots" content="noindex">`),
+    "/jobs/": article("All opportunities", ["/jobs/fellowship"], ld({ "@type": "CollectionPage", name: "All" })),
+    "/jobs/fellowship": article(
+      "Media Fellowship 2027",
+      [],
+      ld({ "@graph": [{ "@type": "WebPage" }, { "@type": "Article", headline: "Media Fellowship 2027", datePublished: "2026-12-10T08:00:00+00:00" }] }),
+    ),
     "/slow": (_req, res) => {
       setTimeout(() => {
         res.writeHead(200, { "content-type": "text/html" });
@@ -93,6 +101,7 @@ describe("parseCrawlRequest", () => {
       maxPages: 50,
       subdomains: false,
       render: "never",
+      extract: null,
     });
   });
 
@@ -188,6 +197,93 @@ describe("ui server", () => {
       await res.body?.cancel();
     }
     expect(status).toBe(200);
+  });
+});
+
+describe("field extraction", () => {
+  let fakeAi: TestServer | null = null;
+  afterEach(async () => {
+    await fakeAi?.close();
+    fakeAi = null;
+  });
+
+  const startFakeAi = async () => {
+    const asked: string[] = [];
+    fakeAi = await startServer({
+      "/models": (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "models/gemini-9-flash" }, { id: "models/gemini-9-flash-lite" }] }));
+      },
+      "/chat/completions": (req, res) => {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+          asked.push(body);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ choices: [{ message: { content: '{"is_listing": true, "fields": {"closing_date": "2027-02-15"}}' } }] }));
+        });
+      },
+    });
+    return asked;
+  };
+
+  it("reports which providers have a key, without ever sending the key", async () => {
+    const { server, token } = await start({ env: { SCRABY_GEMINI_API_KEY: "secret-key-xyz", GROQ_API_KEY: "shared-key" } });
+    const res = await fetch(`${server.url}api/ai`, { headers: { "x-scraby-token": token } });
+    const text = await res.text();
+    expect(text).not.toContain("secret-key-xyz");
+    expect(text).not.toContain("shared-key");
+    const { providers } = JSON.parse(text) as { providers: { id: string; configured: boolean; keyEnv: string | null }[] };
+    expect(providers.find((p) => p.id === "gemini")).toMatchObject({ configured: true, keyEnv: "SCRABY_GEMINI_API_KEY" });
+    // A key under the vendor's own name is not used
+    expect(providers.find((p) => p.id === "groq")).toMatchObject({ configured: false, keyEnv: "SCRABY_GROQ_API_KEY" });
+    expect((await fetch(`${server.url}api/ai`)).status).toBe(403);
+  });
+
+  it("fills fields from embedded data, asks the AI only for the rest, and skips list pages", async () => {
+    const asked = await startFakeAi();
+    const { server, token } = await start({
+      env: { SCRABY_GEMINI_API_KEY: "k" },
+      aiBaseUrls: { gemini: (fakeAi as TestServer).url },
+      aiClientOverrides: { rpm: 600_000 },
+    });
+    const list = await events(
+      await post(server.url, token, {
+        url: `${site.url}/jobs/`,
+        depth: 1,
+        extract: { fields: "Title\nDate posted\nClosing date\nLink", provider: "gemini" },
+      }),
+    );
+
+    expect(list.find((e) => e.type === "extract")).toMatchObject({ provider: "Google Gemini", model: "models/gemini-9-flash" });
+    const results = list.filter((e) => e.type === "fields").map((e) => (e as unknown as { result: Record<string, unknown> }).result);
+    const listPage = results.find((r) => String(r.url).endsWith("/jobs/"));
+    const post1 = results.find((r) => String(r.url).endsWith("/jobs/fellowship"));
+    expect(listPage?.skipped).toMatch(/Not a single listing/);
+    expect(post1).toMatchObject({
+      values: { title: "Media Fellowship 2027", date_posted: "2026-12-10", closing_date: "2027-02-15", link: `${site.url}/jobs/fellowship` },
+      sources: { title: "structured", date_posted: "structured", closing_date: "ai", link: "page" },
+    });
+    // One AI call, for the fellowship page only, asking only for the missing field
+    expect(asked.length).toBe(1);
+    expect(asked[0]).toContain("closing_date");
+    expect(asked[0]).not.toContain('\\"title\\": string');
+    expect(list.at(-1)?.type).toBe("done");
+  });
+
+  it("works with no AI at all", async () => {
+    const { server, token } = await start();
+    const list = await events(await post(server.url, token, { url: `${site.url}/jobs/fellowship`, depth: 0, extract: { fields: "Title, Closing date", provider: null } }));
+    const result = list.find((e) => e.type === "fields") as unknown as { result: { values: Record<string, unknown> } };
+    expect(result.result.values).toEqual({ title: "Media Fellowship 2027", closing_date: null });
+  });
+
+  it("refuses AI extraction without a SCRABY_ key and says which variable to set", async () => {
+    const { server, token } = await start({ env: { GEMINI_API_KEY: "shared" } });
+    const res = await post(server.url, token, { url: `${site.url}/`, extract: { fields: "Title", provider: "gemini" } });
+    expect(res.status).toBe(400);
+    expect((await res.json()) as { error: string }).toMatchObject({ error: expect.stringContaining("SCRABY_GEMINI_API_KEY") });
+    expect((await post(server.url, token, { url: `${site.url}/`, extract: { fields: "  ", provider: null } })).status).toBe(400);
   });
 });
 

@@ -145,6 +145,7 @@ const runUi = async (args: string[], io: CliIo): Promise<number> => {
   }
 
   const settings = {
+    env: io.env,
     allowPrivateNetwork: Boolean(o.allowPrivateNetwork),
     userAgent: o.userAgent as string,
     browserChannel: o.browser as string | undefined,
