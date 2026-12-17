@@ -111,11 +111,71 @@ export const guessListing = (page: CrawledPage): boolean | null => {
   const types = new Set(page.structured.flatMap(typesOf));
   if (LISTING_TYPES.some((t) => types.has(t))) return true;
   if (NON_LISTING_TYPES.some((t) => types.has(t))) return false;
+  // Sites that mark their posts (Article, JobPosting, ...) mark other pages as
+  // a plain WebPage; such a page is a menu, blog index or contact page
+  if (types.has("WebPage")) return false;
   try {
     const path = new URL(page.finalUrl).pathname;
     if (path === "/" || /\/(category|categories|tag|tags|page|author|search)\//i.test(path)) return false;
+    if (/^\/(blog|news|jobs|careers|opportunities|events|posts)\/?$/i.test(path)) return false;
   } catch {
     // keep unknown
+  }
+  return null;
+};
+
+const MONTHS: Record<string, number> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6,
+  jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+const MONTH = "(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\\.?";
+
+const iso = (y: number, m: number, d?: number): string | null => {
+  if (m < 1 || m > 12 || y < 1990 || y > 2200) return null;
+  if (d === undefined) return `${y}-${String(m).padStart(2, "0")}`;
+  if (d < 1 || d > 31) return null;
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+};
+
+/**
+ * Reads a written date such as "January 4th, 2027", "15 February 2027, 23:59 SAST"
+ * or "2027-01-04" at the start of a text. Numeric dates like 04/01/2027 are
+ * left alone, because day and month order differs between countries.
+ */
+export const parseWrittenDate = (input: string): string | null => {
+  const text = input.trim().slice(0, 60);
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/.exec(text);
+  if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = new RegExp(`^(?:[a-z]+day,?\\s+)?${MONTH}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "i").exec(text);
+  if (m) return iso(Number(m[3]), MONTHS[(m[1] as string).toLowerCase()] as number, Number(m[2]));
+  m = new RegExp(`^(?:[a-z]+day,?\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH},?\\s+(\\d{4})\\b`, "i").exec(text);
+  if (m) return iso(Number(m[3]), MONTHS[(m[2] as string).toLowerCase()] as number, Number(m[1]));
+  m = new RegExp(`^${MONTH},?\\s+(\\d{4})\\b`, "i").exec(text);
+  if (m) return iso(Number(m[2]), MONTHS[(m[1] as string).toLowerCase()] as number);
+  return null;
+};
+
+const LABELS: Partial<Record<FieldKind, RegExp>> = {
+  closing:
+    /(?:application\s+deadline|deadline(?:\s+for\s+(?:applications?|submissions?|nominations?))?|closing\s+date|applications?\s+close[sd]?(?:\s+on)?|apply\s+by|submission\s+deadline|due\s+date|last\s+date(?:\s+to\s+apply)?)\s*(?:is\s+)?(?:[:\-–—]|on\b)?\s*/gi,
+  posted: /(?:date\s+posted|posted\s+on|published\s+on|date\s+published)\s*[:\-–—]?\s*/gi,
+};
+
+/** Finds "Deadline: January 4th, 2027" style lines in the page text */
+const scanLabel = (kind: FieldKind, page: CrawledPage): string | null => {
+  const pattern = LABELS[kind];
+  if (!pattern) return null;
+  const item = mainItem(page);
+  const sources = [page.markdown.slice(0, 30_000), page.description, typeof item?.description === "string" ? item.description : ""];
+  for (const source of sources) {
+    const plain = source.replace(/[*_`#>]/g, "");
+    for (const match of plain.matchAll(pattern)) {
+      const after = plain.slice((match.index ?? 0) + match[0].length);
+      const date = parseWrittenDate(after);
+      if (date) return date;
+      const word = /^(rolling|ongoing|open until filled|until filled)\b/i.exec(after.trim());
+      if (word) return (word[1] as string).replace(/^\w/, (c) => c.toUpperCase());
+    }
   }
   return null;
 };
@@ -196,6 +256,8 @@ export const freeValues = (fields: FieldSpec[], page: CrawledPage): { values: Re
       default:
         set(f.key, null, "structured");
     }
+    // Dates the page states in words, like "Deadline: January 4th, 2027"
+    if (!values[f.key] && (f.kind === "closing" || f.kind === "posted")) set(f.key, scanLabel(f.kind, page), "page");
   }
   return { values, sources };
 };

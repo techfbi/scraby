@@ -255,7 +255,7 @@ describe("field extraction", () => {
       }),
     );
 
-    expect(list.find((e) => e.type === "extract")).toMatchObject({ provider: "Google Gemini", model: "models/gemini-9-flash" });
+    expect(list.find((e) => e.type === "extract")).toMatchObject({ provider: "Google Gemini", model: "models/gemini-9-flash-lite" });
     const results = list.filter((e) => e.type === "fields").map((e) => (e as unknown as { result: Record<string, unknown> }).result);
     const listPage = results.find((r) => String(r.url).endsWith("/jobs/"));
     const post1 = results.find((r) => String(r.url).endsWith("/jobs/fellowship"));

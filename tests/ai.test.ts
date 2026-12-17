@@ -144,8 +144,23 @@ describe("ai client", () => {
 describe("preferred models", () => {
   it("picks a sensible default from what the key can use", () => {
     expect(PROVIDERS.gemini!.preferModel(["models/gemini-2.0-flash", "models/gemini-3-flash", "models/gemini-3-flash-lite", "models/gemini-3-pro", "models/embedding-001"])).toBe(
-      "models/gemini-3-flash",
+      "models/gemini-3-flash-lite",
     );
+    expect(PROVIDERS.gemini!.preferModel(["models/gemini-2.0-flash", "models/gemini-3-flash", "models/gemini-3-pro"])).toBe("models/gemini-3-flash");
+    // Real list seen from a free Gemini key in December 2026, where only flash-lite answered quickly
+    expect(
+      PROVIDERS.gemini!.preferModel([
+        "models/gemini-2.5-flash",
+        "models/gemini-3-flash-preview",
+        "models/gemini-3.1-flash-lite",
+        "models/gemini-3.5-flash",
+        "models/gemini-3.5-flash-lite",
+        "models/gemini-3.8-flash",
+        "models/gemini-omni-1.2-flash",
+        "models/gemini-3.1-flash-lite-preview",
+        "models/nano-banana-pro-preview",
+      ]),
+    ).toBe("models/gemini-3.5-flash-lite");
     expect(PROVIDERS.groq!.preferModel(["whisper-large-v3", "llama-3.3-70b-versatile", "llama-guard-4"])).toBe("llama-3.3-70b-versatile");
     expect(PROVIDERS.openrouter!.preferModel(["a/paid", "meta/llama:free"])).toBe("meta/llama:free");
   });

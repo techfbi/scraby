@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AiClient, ChatMessage } from "../src/ai.js";
 import { AiError } from "../src/ai.js";
 import type { CrawledPage } from "../src/crawler.js";
-import { buildPrompt, createFieldExtractor, freeValues, guessListing, normalizeDate, parseFieldSpecs } from "../src/fields.js";
+import { buildPrompt, createFieldExtractor, freeValues, guessListing, normalizeDate, parseFieldSpecs, parseWrittenDate } from "../src/fields.js";
 
 const page = (over: Partial<CrawledPage> = {}): CrawledPage => ({
   url: "https://jobs.example.com/data-analyst/",
@@ -93,7 +93,8 @@ describe("free values", () => {
 
   it("uses an Article headline and publish date", () => {
     const { values } = freeValues(FIELDS, page({ structured: [{ "@type": "Article", headline: "DW Akademie IMS 2027", datePublished: "2026-12-10T08:00:00+00:00" }] }));
-    expect(values).toMatchObject({ job_title: "DW Akademie IMS 2027", date_posted: "2026-12-10", closing_date: null });
+    // The closing date is not in the embedded data, but the page text says "Deadline: February 15, 2027"
+    expect(values).toMatchObject({ job_title: "DW Akademie IMS 2027", date_posted: "2026-12-10", closing_date: "2027-02-15" });
   });
 
   it("normalizes ISO dates and keeps other text", () => {
@@ -103,10 +104,42 @@ describe("free values", () => {
   });
 });
 
+describe("dates written in words", () => {
+  it("reads the common ways sites write a date", () => {
+    expect(parseWrittenDate("January 4th, 2027 Applications are now open")).toBe("2027-01-04");
+    expect(parseWrittenDate("15 February 2027, 23:59 SAST")).toBe("2027-02-15");
+    expect(parseWrittenDate("Feb. 1, 2027")).toBe("2027-02-01");
+    expect(parseWrittenDate("Friday, 12th of March 2027")).toBe("2027-03-12");
+    expect(parseWrittenDate("2027-01-04T10:00")).toBe("2027-01-04");
+    expect(parseWrittenDate("March 2027")).toBe("2027-03");
+  });
+  it("leaves ambiguous or impossible dates alone", () => {
+    expect(parseWrittenDate("04/01/2027")).toBeNull();
+    expect(parseWrittenDate("February 45, 2027")).toBeNull();
+    expect(parseWrittenDate("Apply soon. Deadline January 4, 2027")).toBeNull();
+  });
+
+  it("fills a closing date from a Deadline line for free", () => {
+    const fields = parseFieldSpecs("Closing date, Date posted");
+    expect(freeValues(fields, page()).values).toEqual({ closing_date: "2027-02-15", date_posted: null });
+    const fromDescription = page({ markdown: "# Post", description: "Application Deadline: January 4th, 2027 Applications are now open for..." });
+    expect(freeValues(fields, fromDescription)).toMatchObject({ values: { closing_date: "2027-01-04" }, sources: { closing_date: "page" } });
+    expect(freeValues(fields, page({ markdown: "**Deadline:** Rolling basis" })).values.closing_date).toBe("Rolling");
+    expect(freeValues(fields, page({ markdown: "No dates here at all." })).values.closing_date).toBeNull();
+  });
+
+  it("prefers the embedded date over the page text", () => {
+    const fields = parseFieldSpecs("Closing date");
+    expect(freeValues(fields, page({ structured: [{ "@type": "JobPosting", validThrough: "2027-03-01" }] })).values.closing_date).toBe("2027-03-01");
+  });
+});
+
 describe("guessListing", () => {
   it("uses schema.org types first, then the address", () => {
     expect(guessListing(page({ structured: [{ "@type": "BlogPosting" }] }))).toBe(true);
     expect(guessListing(page({ structured: [{ "@type": ["CollectionPage", "WebPage"] }] }))).toBe(false);
+    expect(guessListing(page({ structured: [{ "@type": "WebPage" }, { "@type": "Organization" }] }))).toBe(false);
+    expect(guessListing(page({ finalUrl: "https://jobs.example.com/blog/" }))).toBe(false);
     expect(guessListing(page({ finalUrl: "https://jobs.example.com/" }))).toBe(false);
     expect(guessListing(page({ finalUrl: "https://jobs.example.com/category/scholarships/" }))).toBe(false);
     expect(guessListing(page())).toBeNull();
@@ -117,7 +150,9 @@ describe("createFieldExtractor", () => {
   it("asks the AI only for fields the page did not provide, and marks where each came from", async () => {
     const ai = fakeAi({ is_listing: true, fields: { closing_date: "15 February 2027", description: "A two-year media master's programme." } });
     const extract = createFieldExtractor({ fields: FIELDS, ai: { client: ai.client, model: "m", maxPageChars: 5000 } });
-    const result = await extract(page({ structured: [{ "@type": "Article", headline: "Data Analyst", datePublished: "2026-12-01" }] }));
+    const result = await extract(
+      page({ markdown: "# Data Analyst\n\nApply before the window closes.", structured: [{ "@type": "Article", headline: "Data Analyst", datePublished: "2026-12-01" }] }),
+    );
 
     const asked = ai.calls[0]?.[1]?.content ?? "";
     expect(asked).toContain('"closing_date"');
@@ -154,7 +189,7 @@ describe("createFieldExtractor", () => {
   it("cleans AI values: placeholders become null, dates become YYYY-MM-DD", async () => {
     const ai = fakeAi({ is_listing: true, fields: { job_title: "  Data   Analyst ", date_posted: "2026-12-01T10:00:00Z", description: "Not specified", closing_date: "N/A" } });
     const extract = createFieldExtractor({ fields: FIELDS, ai: { client: ai.client, model: "m", maxPageChars: 5000 } });
-    const { values, sources } = await extract(page());
+    const { values, sources } = await extract(page({ markdown: "# Data Analyst\n\nNo dates on this page." }));
     expect(values).toMatchObject({ job_title: "Data Analyst", date_posted: "2026-12-01", description: null, closing_date: null });
     expect(sources.description).toBeNull();
   });
@@ -170,7 +205,8 @@ describe("createFieldExtractor", () => {
   it("works with no AI at all", async () => {
     const extract = createFieldExtractor({ fields: FIELDS });
     const result = await extract(page({ structured: [{ "@type": "Article", headline: "Free" }] }));
-    expect(result.values).toMatchObject({ job_title: "Free", closing_date: null });
+    expect(result.values).toMatchObject({ job_title: "Free", closing_date: "2027-02-15" });
+    expect(result.sources).toMatchObject({ job_title: "structured", closing_date: "page" });
     expect(result.error).toBeUndefined();
   });
 });

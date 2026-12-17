@@ -28,3 +28,9 @@ export { VERSION, DEFAULT_USER_AGENT } from "./version.js";
 
 export { startUiServer } from "./ui/server.js";
 export type { UiServer, UiServerOptions } from "./ui/server.js";
+
+export { createAiClient, keyFor, parseJsonReply, PROVIDERS, AiError } from "./ai.js";
+export type { AiClient, AiClientOptions, AiErrorCode, AiProvider, ChatMessage } from "./ai.js";
+
+export { createFieldExtractor, freeValues, guessListing, normalizeDate, parseFieldSpecs } from "./fields.js";
+export type { FieldExtractor, FieldExtractorOptions, FieldKind, FieldResult, FieldSource, FieldSpec } from "./fields.js";

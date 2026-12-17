@@ -37,10 +37,15 @@ export const PROVIDERS: Record<string, AiProvider> = {
     defaultRpm: 8,
     maxPageChars: 30_000,
     keyUrl: "https://aistudio.google.com",
+    // Flash-lite first: on the free tier the full flash models are often
+    // overloaded or out of quota, while flash-lite answers in seconds and is
+    // what Google recommends to new users. Never omni, image, audio or preview.
     preferModel: (ids) =>
-      pick(ids, /gemini.*flash/i, /(lite|image|tts|audio|live|embed|vision|thinking|exp|preview|latest)/i) ??
-      pick(ids, /gemini.*flash/i, /(image|tts|audio|live|embed)/i) ??
-      pick(ids, /gemini/i, /(image|tts|audio|live|embed)/i),
+      pick(ids, /(^|\/)gemini-\d+(\.\d+)?-flash-lite$/i, /$^/) ??
+      pick(ids, /(^|\/)gemini-flash-lite-latest$/i, /$^/) ??
+      pick(ids, /(^|\/)gemini-\d+(\.\d+)?-flash$/i, /$^/) ??
+      pick(ids, /gemini.*flash/i, /(lite|image|tts|audio|live|embed|omni|banana|preview|exp|customtools)/i) ??
+      pick(ids, /gemini/i, /(image|tts|audio|live|embed|omni|banana)/i),
   },
   groq: {
     id: "groq",
@@ -155,7 +160,7 @@ const errorDetail = (body: string): string => {
     const first = Array.isArray(parsed) ? parsed[0] : parsed;
     const err = (first as { error?: { message?: unknown } | string })?.error;
     const message = typeof err === "string" ? err : err?.message;
-    if (typeof message === "string") return message.slice(0, 300);
+    if (typeof message === "string") return message.replace(/\s+/g, " ").slice(0, 600);
   } catch {
     // not JSON
   }
