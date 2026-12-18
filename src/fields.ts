@@ -215,6 +215,16 @@ export const normalizeDate = (value: string | null): string | null => {
   return m ? (m[1] as string) : value.trim();
 };
 
+/**
+ * Many sites start their summary with "Application Deadline: January 4th, 2027".
+ * That belongs in the closing date, so it is cut from the description.
+ */
+const withoutLeadingDeadline = (value: string | null): string | null => {
+  if (!value) return value;
+  const cut = value.replace(/^\s*(?:application\s+deadline|deadline|closing\s+date)\s*[:\-–—]\s*[^.]{0,60}?\b\d{4}\b(?:,?\s*\d{1,2}:\d{2}(?:\s*[A-Z]{2,5})?)?\.?\s*/i, "");
+  return cut.trim() || value;
+};
+
 /** Values the page itself provides, without any AI */
 export const freeValues = (fields: FieldSpec[], page: CrawledPage): { values: Record<string, string | null>; sources: Record<string, FieldSource | null> } => {
   const item = mainItem(page);
@@ -245,7 +255,7 @@ export const freeValues = (fields: FieldSpec[], page: CrawledPage): { values: Re
         set(f.key, normalizeDate(text(item?.validThrough) ?? text(item?.applicationDeadline) ?? text(item?.endDate)), "structured");
         break;
       case "description":
-        set(f.key, text(item?.description), "structured");
+        set(f.key, withoutLeadingDeadline(text(item?.description)), "structured");
         break;
       case "organization":
         set(f.key, nameOf(item?.hiringOrganization) ?? nameOf(item?.organizer) ?? nameOf(item?.provider) ?? nameOf(item?.funder), "structured");

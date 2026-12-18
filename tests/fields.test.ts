@@ -128,6 +128,17 @@ describe("dates written in words", () => {
     expect(freeValues(fields, page({ markdown: "No dates here at all." })).values.closing_date).toBeNull();
   });
 
+  it("cuts a leading deadline label from the description, which has its own field", () => {
+    const fields = parseFieldSpecs("Description, Closing date");
+    const withDeadline = (d: string) => page({ markdown: "# x", structured: [{ "@type": "Article", description: d }] });
+    expect(freeValues(fields, withDeadline("Application Deadline: February 1st, 2027 Applications are now open for the 2027 programme.")).values).toEqual({
+      description: "Applications are now open for the 2027 programme.",
+      closing_date: "2027-02-01",
+    });
+    expect(freeValues(fields, withDeadline("Application Deadline: 15 February 2027, 23:59 SAST Applications are open.")).values.description).toBe("Applications are open.");
+    expect(freeValues(fields, withDeadline("A fellowship for young leaders.")).values.description).toBe("A fellowship for young leaders.");
+  });
+
   it("prefers the embedded date over the page text", () => {
     const fields = parseFieldSpecs("Closing date");
     expect(freeValues(fields, page({ structured: [{ "@type": "JobPosting", validThrough: "2027-03-01" }] })).values.closing_date).toBe("2027-03-01");
