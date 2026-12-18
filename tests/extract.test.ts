@@ -159,6 +159,35 @@ describe("chunkMarkdown", () => {
 });
 
 describe("hostile input", () => {
+  it("keeps every card of a listing page as content, not just the first", () => {
+    const card = (n: number) => `<article><h2><a href="/post-${n}">Post ${n}</a></h2><p>${longText}</p></article>`;
+    const out = extract(
+      page(`<nav><a href="/">Home</a></nav><div class="wrap"><div class="grid">${card(1)}${card(2)}${card(3)}</div></div><aside><p>${longText}</p></aside>`),
+      "https://example.com/category/x/",
+    );
+    expect(out.markdown).toContain("Post 1");
+    expect(out.markdown).toContain("Post 3");
+    expect(out.links.slice(0, 3)).toEqual(["https://example.com/post-1", "https://example.com/post-2", "https://example.com/post-3"]);
+  });
+
+  it("picks the post itself when a page also has small related-post cards", () => {
+    const out = extract(
+      page(
+        `<article><h1>The real post</h1><p>${longText.repeat(4)}</p></article>` +
+          `<article><h3>Related one</h3><p>Short teaser text for a related post that is long enough.</p></article>` +
+          `<article><h3>Related two</h3><p>Another short teaser text for a different related post.</p></article>`,
+      ),
+      "https://example.com/post/",
+    );
+    expect(out.markdown).toContain("# The real post");
+    expect(out.markdown).not.toContain("Related one");
+  });
+
+  it("skips Cloudflare helper links", () => {
+    const out = extract(page(`<main><p>${longText}</p><a href="/cdn-cgi/l/email-protection#abc">email</a><a href="/real">real</a></main>`), "https://example.com/");
+    expect(out.links).toEqual(["https://example.com/real"]);
+  });
+
   it("lists links from the main content before menu and footer links", () => {
     const out = extract(
       page(

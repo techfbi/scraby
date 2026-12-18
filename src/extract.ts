@@ -278,6 +278,33 @@ const flattenDeepNesting = (root: AnyNode): void => {
   }
 };
 
+type Selection = ReturnType<cheerio.CheerioAPI>;
+
+/**
+ * The element holding the main content for one selector, or null.
+ * One match is used as it is. Several matches are either one post with
+ * small extras (related posts), where the clearly largest one wins, or a
+ * list of similar cards (a category page), where their shared container
+ * is the content.
+ */
+const mainCandidate = ($: cheerio.CheerioAPI, body: Selection, selector: string): Selection | null => {
+  const all = body.find(selector);
+  if (all.length === 0) return null;
+  const enough = (el: Selection): boolean => el.text().trim().length >= MIN_MAIN_TEXT;
+  if (all.length === 1) return enough(all) ? all : null;
+
+  const sizes = all.map((_i, el) => $(el).text().trim().length).get() as number[];
+  const total = sizes.reduce((a, b) => a + b, 0);
+  const largest = sizes.indexOf(Math.max(...sizes));
+  if ((sizes[largest] ?? 0) >= total * 0.6) {
+    const one = all.eq(largest);
+    return enough(one) ? one : null;
+  }
+  let shared = all.first().parent();
+  while (shared.length && shared.find(selector).length < all.length) shared = shared.parent();
+  return shared.length && enough(shared) ? shared : null;
+};
+
 export const extract = (html: string, pageUrl: string, agentToken = "scraby"): Extracted => {
   if (estimateDepth(html) > MAX_RAW_DEPTH) {
     throw new ExtractError(`Page nesting is deeper than ${MAX_RAW_DEPTH} levels, refusing to parse it`);
@@ -307,6 +334,8 @@ export const extract = (html: string, pageUrl: string, agentToken = "scraby"): E
     const rel = ($(el).attr("rel") ?? "").toLowerCase().split(/\s+/);
     if (rel.includes("nofollow")) return;
     const href = normalizeUrl($(el).attr("href") ?? "", base);
+    // Cloudflare helper paths (email protection, challenges) are never pages
+    if (href && new URL(href).pathname.startsWith("/cdn-cgi/")) return;
     if (href && !seen.has(href)) {
       seen.add(href);
       links.push(href);
@@ -343,11 +372,11 @@ export const extract = (html: string, pageUrl: string, agentToken = "scraby"): E
   });
 
   // cheerio.load always wraps input in <html><body>, even for fragments
-  const body = $("body");
-  let root = body;
+  const body: Selection = $("body");
+  let root: Selection = body;
   for (const selector of MAIN_CANDIDATES) {
-    const candidate = body.find(selector).first();
-    if (candidate.length && candidate.text().trim().length >= MIN_MAIN_TEXT) {
+    const candidate = mainCandidate($, body, selector);
+    if (candidate) {
       root = candidate;
       break;
     }
