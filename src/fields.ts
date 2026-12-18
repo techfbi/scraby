@@ -180,9 +180,24 @@ const scanLabel = (kind: FieldKind, page: CrawledPage): string | null => {
   return null;
 };
 
+const ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", hellip: "…", ndash: "–", mdash: "—",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™",
+};
+
+/** Embedded data often carries HTML entities such as &hellip; or &#8217; */
+const decodeEntities = (s: string): string =>
+  s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (whole, code: string) => {
+    if (code[0] === "#") {
+      const n = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : whole;
+    }
+    return ENTITIES[code.toLowerCase()] ?? whole;
+  });
+
 const text = (value: unknown): string | null => {
   if (typeof value === "string") {
-    const t = value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    const t = decodeEntities(value.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
     return t ? t.slice(0, MAX_VALUE) : null;
   }
   if (typeof value === "number") return String(value);

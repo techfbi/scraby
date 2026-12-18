@@ -91,6 +91,14 @@ describe("free values", () => {
     expect(sources.job_title).toBe("structured");
   });
 
+  it("decodes HTML entities in embedded data", () => {
+    const { values } = freeValues(
+      parseFieldSpecs("Title, Description"),
+      page({ structured: [{ "@type": "Article", headline: "Women&#8217;s Fellowship &amp; Prize", description: "Open to all at&hellip; &#x1F680; &bogus; &#99999999;" }] }),
+    );
+    expect(values).toEqual({ title: "Women’s Fellowship & Prize", description: "Open to all at… 🚀 &bogus; &#99999999;" });
+  });
+
   it("uses an Article headline and publish date", () => {
     const { values } = freeValues(FIELDS, page({ structured: [{ "@type": "Article", headline: "DW Akademie IMS 2027", datePublished: "2026-12-10T08:00:00+00:00" }] }));
     // The closing date is not in the embedded data, but the page text says "Deadline: February 15, 2027"
