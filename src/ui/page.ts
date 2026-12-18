@@ -692,7 +692,14 @@ Closing date</textarea>
     var msg = issue.message || "";
     var target = redirectTarget(issue);
     if (target) return "Redirects to " + target + ", which is outside the crawl. Crawl that address instead, or turn on Include subdomains in Options.";
-    if (issue.reason === "robots") return "The site's robots.txt asks crawlers to skip this page.";
+    if (issue.reason === "robots") {
+      // A robots.txt that could not be read is not the site saying no
+      if (/^robots\.txt (unavailable|is too large)/i.test(msg)) {
+        return "scraby could not read this site's robots.txt (" + msg.replace(/^robots\.txt\s*/i, "") + "), so it stays off the site to be safe. This is often a passing network problem: try again in a moment.";
+      }
+      if (/^Blocked/i.test(msg)) return "Points to a private or local network address, which is blocked for safety.";
+      return "The site's robots.txt asks crawlers to skip this page.";
+    }
     if (issue.reason === "noindex") return "The page asks not to be indexed. This is normal for login and sign up pages.";
     if (issue.reason === "duplicate") return "Redirects to a page that is already in the list.";
     if (issue.reason === "render") return "Opening the page in a browser failed: " + msg;

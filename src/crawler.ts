@@ -135,6 +135,18 @@ const parseXRobotsTag = (value: string | undefined, token: string): { noindex: b
   return result;
 };
 
+/**
+ * A host and its www. twin are one site: example.com often redirects to
+ * www.example.com or the other way round, and the crawl should follow.
+ * IP addresses and localhost have no twin.
+ */
+export const withWwwTwin = (hostname: string): string[] => {
+  const host = hostname.toLowerCase();
+  if (!host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":")) return [host];
+  if (host.startsWith("www.")) return [host, host.slice(4)];
+  return [host, `www.${host}`];
+};
+
 // Links read from one page at most, and links waiting in the queue at most,
 // so a page with a million links cannot exhaust memory
 const MAX_LINKS_PER_PAGE = 1000;
@@ -169,7 +181,7 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
   }
 
   const scope: ScopeRules = {
-    hosts: new Set([...starts.map((u) => new URL(u).hostname), ...(options.extraHosts ?? []).map((h) => h.toLowerCase())]),
+    hosts: new Set([...starts.flatMap((u) => withWwwTwin(new URL(u).hostname)), ...(options.extraHosts ?? []).map((h) => h.toLowerCase())]),
     allowSubdomains: options.allowSubdomains ?? false,
     include: (options.include ?? []).map(globToRegExp),
     exclude: (options.exclude ?? []).map(globToRegExp),
