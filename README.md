@@ -130,6 +130,58 @@ It opens a page in your browser. Paste a link, press **Crawl**, and pages appear
 
 Press **Ctrl+C** in the terminal to stop it.
 
+### Extract details into a table
+
+Want specific details from every page, like the title, closing date and link of each job or scholarship? Open **Options**, tick **Extract details from each page**, and list the fields you want, one per line:
+
+```text
+Title
+Date posted
+Description
+Link
+Closing date
+Eligibility
+Salary: yearly, in USD
+```
+
+Text after a colon is a hint for that field. Results appear in the **Table** view, one row per listing, with closing dates marked as closed, closing soon, or how many days are left. Download them as CSV (opens in Excel) or JSON. Each page in the reader also shows its details.
+
+scraby fills each field from the cheapest source that has it:
+
+1. **The page itself, free.** The page address, the data many sites embed for search engines (schema.org `JobPosting`, `Event`, `Article` ...) and plainly written lines such as `Deadline: January 4th, 2027`.
+2. **An AI model, only for what is still missing.** Pick one under **AI for details the page does not state plainly**, or choose **No AI** to stay completely free.
+
+Pages that are lists, categories, menus or contact pages are skipped before any AI call. Untick **Only pages about one opportunity** to include them.
+
+#### AI keys
+
+scraby reads keys only from `SCRABY_` environment variables, never from shared names like `GEMINI_API_KEY`, so other tools on your computer cannot pick up scraby's key and the other way round.
+
+| Provider | Variable | Get a key |
+| --- | --- | --- |
+| Google Gemini (free tier) | `SCRABY_GEMINI_API_KEY` | [aistudio.google.com](https://aistudio.google.com) → Get API key |
+| Groq (free tier) | `SCRABY_GROQ_API_KEY` | [console.groq.com/keys](https://console.groq.com/keys) |
+| OpenRouter (free models) | `SCRABY_OPENROUTER_API_KEY` | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| Ollama, on your computer | none | [ollama.com](https://ollama.com) |
+
+Set a key once, then open a new terminal so it takes effect:
+
+```powershell
+# Windows (PowerShell)
+setx SCRABY_GEMINI_API_KEY "your-key"
+```
+
+```bash
+# macOS / Linux: add this line to ~/.bashrc or ~/.zshrc
+export SCRABY_GEMINI_API_KEY="your-key"
+```
+
+Keep keys out of project files and out of chats. scraby only sends a key to its provider, and never to the page in your browser.
+
+The model is picked automatically from the ones your key can use. For Gemini that is the newest stable flash-lite model, which answers in seconds on the free tier, while the larger models are often busy or out of free quota. You can choose another under **Model**. Calls are paced to a few per minute and retried when the provider asks to slow down.
+
+Free tiers have limits that change often, and some, such as Gemini's free tier, may use what you send to improve the provider's products. Only extract from public pages, and do not send anything private.
+
 The interface only listens on your own machine (`127.0.0.1`). Other websites open in your browser cannot use it: every request needs a random key that only the interface page knows, and requests made under any other host name are refused.
 
 ## Output
