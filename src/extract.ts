@@ -357,6 +357,17 @@ export const extract = (html: string, pageUrl: string, agentToken = "scraby"): E
   const text = root.text().replace(/\s+/g, " ").trim();
   const wordCount = text ? text.split(" ").length : 0;
 
+  // Links in the main content come first, menus and footers after, so a
+  // crawl with a page limit reaches the posts a page lists before the
+  // site's navigation. Hrefs here were made absolute with the same
+  // normalizeUrl, so they compare equal to the collected links.
+  const inContent = new Set<string>();
+  root.find("a[href]").each((_i, el) => {
+    const href = $(el).attr("href");
+    if (href) inContent.add(href);
+  });
+  const orderedLinks = [...links.filter((l) => inContent.has(l)), ...links.filter((l) => !inContent.has(l))];
+
   return {
     title,
     description,
@@ -365,7 +376,7 @@ export const extract = (html: string, pageUrl: string, agentToken = "scraby"): E
     markdown,
     text,
     wordCount,
-    links,
+    links: orderedLinks,
     robots,
     looksClientRendered: text.length < MIN_MAIN_TEXT && (appRoot || scriptCount > 3),
     structured,

@@ -159,6 +159,25 @@ describe("chunkMarkdown", () => {
 });
 
 describe("hostile input", () => {
+  it("lists links from the main content before menu and footer links", () => {
+    const out = extract(
+      page(
+        `<header><nav><a href="/">Home</a><a href="/contact">Contact</a><a href="/blog/">Blog</a></nav></header>
+         <main><h1>Fellowships</h1><p>${longText}</p><a href="/post-1">Post 1</a><a href="/post-2">Post 2</a><a href="/contact">Contact</a></main>
+         <footer><a href="/privacy">Privacy</a></footer>`,
+      ),
+      "https://example.com/category/fellowships/",
+    );
+    expect(out.links).toEqual([
+      "https://example.com/contact",
+      "https://example.com/post-1",
+      "https://example.com/post-2",
+      "https://example.com/",
+      "https://example.com/blog/",
+      "https://example.com/privacy",
+    ]);
+  });
+
   it("reads embedded JSON-LD, flattening @graph and skipping broken blocks", () => {
     const job = { "@context": "https://schema.org", "@type": "JobPosting", title: "Data Analyst", validThrough: "2027-02-15T23:59:00+01:00" };
     const graph = { "@graph": [{ "@type": "WebPage", name: "Page" }, { "@type": "Article", headline: "Big news" }] };
