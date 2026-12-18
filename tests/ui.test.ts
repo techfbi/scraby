@@ -130,6 +130,16 @@ describe("ui server", () => {
     expect(res.headers.get("x-frame-options")).toBe("DENY");
   });
 
+  it("serves a client script that parses and has every placeholder filled", async () => {
+    const { uiPage } = await import("../src/ui/page.js");
+    const html = uiPage({ nonce: "abc", token: "tok", version: "9.9.9" });
+    const script = html.split('<script nonce="abc">')[1]?.split("</script>")[0] ?? "";
+    expect(script.length).toBeGreaterThan(1000);
+    expect(() => new Function(script)).not.toThrow();
+    expect(script).toContain('var TOKEN = "tok"');
+    for (const id of ["extract-on", "extract-fields", "extract-provider", "table-body", "doc-fields", "view-table"]) expect(html).toContain(`id="${id}"`);
+  });
+
   it("refuses requests for any other host name (DNS rebinding)", async () => {
     const { server } = await start();
     const status = await new Promise<number>((resolve, reject) => {

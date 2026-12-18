@@ -35,6 +35,7 @@ const TEMPLATE = String.raw`<!doctype html>
   --warn: #a35d00;
   --warn-soft: #fff6e5;
   --ok: #2b8a3e;
+  --ai: #8b3fb8;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.04);
   --radius: 10px;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -60,6 +61,7 @@ const TEMPLATE = String.raw`<!doctype html>
     --warn: #ffc078;
     --warn-soft: #3a2c16;
     --ok: #69db7c;
+    --ai: #d29cf0;
     --shadow: none;
   }
 }
@@ -288,6 +290,84 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
 }
 
+/* Extraction options */
+.options .extract { flex-basis: 100%; display: grid; gap: 12px; padding-top: 14px; border-top: 1px dashed var(--border); }
+.options .extract > label.check { padding-bottom: 0; font-weight: 600; }
+.options .extract small { font-weight: 400; }
+.extract-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 28px; }
+.extract-side { display: grid; gap: 12px; align-content: start; }
+.options textarea {
+  font: 13.5px/1.55 var(--mono); padding: 8px 10px; min-height: 140px; resize: vertical;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text);
+}
+.options input[type=text] { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.options select { max-width: 100%; }
+.key-note { font-size: 12.5px; line-height: 1.45; }
+.key-note code { font: 11.5px var(--mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; color: var(--text); }
+
+/* Pages / Table switch */
+.viewbar { display: flex; gap: 6px; padding: 14px 24px 0; max-width: 1400px; margin: 0 auto; }
+.seg {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 16px; border: 1px solid var(--border); border-radius: 99px;
+  background: var(--surface); color: var(--muted); font-weight: 600; cursor: pointer;
+}
+.seg:hover { color: var(--text); }
+.seg[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.seg .n { font-size: 11.5px; font-weight: 600; padding: 0 7px; border-radius: 99px; background: color-mix(in srgb, currentColor 16%, transparent); }
+
+/* Results table */
+.table-view { grid-column: 1 / -1; overflow: hidden; }
+.table-tools { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.table-stats { font-size: 14px; font-weight: 600; }
+.legend { display: flex; gap: 14px; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.table-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.table-actions label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); margin-right: 6px; }
+.table-wrap { overflow: auto; max-height: calc(100vh - 220px); }
+table.results { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.results th {
+  position: sticky; top: 0; z-index: 1;
+  padding: 10px 14px; text-align: left; white-space: nowrap;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+  font-size: 12px; font-weight: 650; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted);
+}
+.results th button { all: unset; cursor: pointer; }
+.results th button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.results th[aria-sort="ascending"] button::after { content: " ▲"; font-size: 9px; }
+.results th[aria-sort="descending"] button::after { content: " ▼"; font-size: 9px; }
+.results td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.results tbody tr { cursor: pointer; }
+.results tbody tr:hover td { background: var(--surface-2); }
+.results tr.skipped td { color: var(--faint); font-size: 13px; }
+.cell { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-width: 10ch; max-width: 52ch; }
+.cell.strong { font-weight: 600; min-width: 22ch; }
+.cell.date { white-space: nowrap; display: block; }
+.missing { color: var(--faint); }
+.src { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; vertical-align: 1px; }
+.src.free { background: var(--ok); }
+.src.ai { background: var(--ai); }
+.due { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 99px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.due.closed { background: var(--danger-soft); color: var(--danger); }
+.due.soon { background: var(--warn-soft); color: var(--warn); }
+.due.open { background: var(--surface-2); color: var(--muted); }
+.err-tag { display: inline-block; margin-top: 4px; font-size: 11.5px; font-weight: 600; color: var(--danger); }
+.table-empty { margin: 0; padding: 28px 18px; text-align: center; color: var(--muted); }
+
+/* Details card in the reader */
+.fields-card { margin: 4px 0 18px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.fields-card h3 { margin: 0 0 10px; font-size: 12px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.fields-card dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; font-size: 14.5px; }
+.fields-card dt { color: var(--muted); font-weight: 560; }
+.fields-card dd { margin: 0; overflow-wrap: anywhere; }
+.fields-note { margin: 0; font-size: 13.5px; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .extract-grid { grid-template-columns: minmax(0, 1fr); }
+  .viewbar { padding-inline: 16px; }
+  .fields-card dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .fields-card dd { margin-bottom: 8px; }
+}
+
 @media (max-width: 900px) {
   .topbar { flex-wrap: wrap; gap: 10px; padding: 10px 16px; }
   .crawl-form { flex-basis: 100%; }
@@ -348,6 +428,33 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
     <small>Needs Playwright installed</small>
   </label>
   <label class="check"><input id="subdomains" type="checkbox"> Include subdomains (www., blog., docs.)</label>
+
+  <div class="extract">
+    <label class="check"><input id="extract-on" type="checkbox"> Extract details from each page <small>(job title, dates, link… collected into a table)</small></label>
+    <div id="extract-box" class="extract-grid" hidden>
+      <label>Fields to extract, one per line
+        <textarea id="extract-fields" spellcheck="false">Title
+Date posted
+Description
+Link
+Closing date</textarea>
+        <small>Add a hint after a colon, for example <b>Salary: yearly, in USD</b></small>
+      </label>
+      <div class="extract-side">
+        <label>AI for details the page does not state plainly
+          <select id="extract-provider"><option value="">No AI: free page data only</option></select>
+          <small id="provider-note" class="key-note"></small>
+        </label>
+        <label>Model
+          <select id="extract-model"><option value="">Automatic</option></select>
+        </label>
+        <label>Extra instructions <small>(optional)</small>
+          <input id="extract-instructions" type="text" maxlength="1000" placeholder="For example: amounts in USD, countries as a comma list">
+        </label>
+        <label class="check"><input id="extract-listings" type="checkbox" checked> Only pages about one opportunity (skip lists, menus, contact pages)</label>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div id="progress" class="progress" hidden>
@@ -355,6 +462,11 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
   <p id="status" class="status" role="status" aria-live="polite"></p>
 </div>
 <div id="banner" class="banner" role="alert" hidden></div>
+
+<div id="viewbar" class="viewbar" hidden>
+  <button id="view-pages" class="seg" type="button" aria-pressed="true">Pages <span id="view-pages-n" class="n"></span></button>
+  <button id="view-table" class="seg" type="button" aria-pressed="false">Table <span id="view-table-n" class="n"></span></button>
+</div>
 
 <main id="layout" class="layout no-sidebar">
   <aside id="sidebar" class="sidebar" hidden>
@@ -404,6 +516,10 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
         <p id="doc-crumb" class="crumb"></p>
         <h1 id="doc-title" class="doc-title"></h1>
         <p id="doc-desc" class="lede"></p>
+        <section id="doc-fields" class="fields-card" hidden>
+          <h3>Extracted details</h3>
+          <div id="doc-fields-body"></div>
+        </section>
         <div class="meta-row">
           <div id="doc-chips" class="chips"></div>
           <div class="doc-actions">
@@ -430,6 +546,27 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
         <button id="next" class="btn small" type="button">Next →</button>
       </footer>
     </article>
+  </section>
+
+  <section id="table-view" class="panel table-view" hidden>
+    <div class="table-tools">
+      <div>
+        <div id="table-stats" class="table-stats"></div>
+        <div class="legend"><span><i class="src free"></i> from the page itself (free)</span><span><i class="src ai"></i> read by AI</span></div>
+      </div>
+      <div class="table-actions">
+        <label><input id="show-skipped" type="checkbox"> Show skipped pages</label>
+        <button id="export-csv" class="btn small" type="button">Download CSV</button>
+        <button id="export-json" class="btn small" type="button">Download JSON</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="results">
+        <thead><tr id="table-head"></tr></thead>
+        <tbody id="table-body"></tbody>
+      </table>
+    </div>
+    <p id="table-empty" class="table-empty">Details appear here as each page is read.</p>
   </section>
 </main>
 
@@ -474,7 +611,14 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
     startedAt: 0,
     timer: 0,
     running: false,
-    done: null
+    done: null,
+    extract: null,
+    results: new Map(),
+    providers: [],
+    view: "pages",
+    sort: { key: null, dir: 1 },
+    showSkipped: false,
+    tableQueued: false
   };
 
   /* ---------- Status and layout ---------- */
@@ -512,6 +656,11 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
       if (d.stoppedBecause === "maxPages") parts.push("reached the page limit, raise Max pages in Options for more");
     }
     if (skipped) parts.push(plural(skipped, "skipped", "skipped"));
+    if (state.extract) {
+      var read = state.results.size;
+      var waiting = Math.max(0, saved - read);
+      parts.push("details read for " + fmt(read) + (waiting ? ", " + fmt(waiting) + " waiting" : ""));
+    }
     if (state.running) parts.push(clock(Date.now() - state.startedAt));
     byId("status").textContent = parts.join(" · ");
     var pct = state.running ? Math.min(100, (saved / state.maxPages) * 100) : 100;
@@ -524,7 +673,7 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
     byId("go").hidden = running;
     byId("stop").hidden = !running;
     byId("url").readOnly = running;
-    ["depth", "max-pages", "render", "subdomains"].forEach(function (id) { byId(id).disabled = running; });
+    ["depth", "max-pages", "render", "subdomains", "extract-on", "extract-fields", "extract-provider", "extract-model", "extract-instructions", "extract-listings"].forEach(function (id) { byId(id).disabled = running; });
     clearInterval(state.timer);
     if (running) state.timer = setInterval(updateStatus, 1000);
     updateStatus();
@@ -699,6 +848,7 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
     byId("raw").textContent = page.markdown;
     byId("chunk-count").textContent = String(page.chunks.length);
     renderChunks(page);
+    renderDocFields(page);
 
     var order = visibleIndexes();
     var pos = order.indexOf(index);
@@ -753,6 +903,8 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
 
   var handle = function (event) {
     if (event.type === "page") addPage(event.page);
+    else if (event.type === "extract") startExtract(event);
+    else if (event.type === "fields") addResult(event.result);
     else if (event.type === "issue") addIssue(event.issue);
     else if (event.type === "log") byId("waiting-text").textContent = event.message;
     else if (event.type === "done") finish(event.summary, null);
@@ -785,6 +937,13 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
     state.maxPages = maxPages;
     state.startedAt = Date.now();
     state.done = null;
+    state.extract = null;
+    state.results = new Map();
+    state.sort = { key: null, dir: 1 };
+    byId("viewbar").hidden = true;
+    byId("table-head").textContent = "";
+    byId("table-body").textContent = "";
+    setView("pages");
     byId("page-list").textContent = "";
     byId("skipped-list").textContent = "";
     byId("skipped").hidden = true;
@@ -820,7 +979,8 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
           depth: Number(byId("depth").value),
           maxPages: maxPages,
           subdomains: byId("subdomains").checked,
-          render: byId("render").value
+          render: byId("render").value,
+          extract: extractRequest()
         }),
         signal: controller.signal
       });
@@ -849,6 +1009,326 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
       if (err && err.name === "AbortError") finish({ stoppedBecause: "aborted", durationMs: Date.now() - state.startedAt }, null);
       else finish(null, "Lost the connection to scraby. Is it still running? (" + (err && err.message ? err.message : err) + ")");
     }
+  };
+
+  /* ---------- Extraction settings ---------- */
+
+  var SETTINGS_KEY = "scraby.extract.v1";
+  var saveSettings = function () {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+        on: byId("extract-on").checked,
+        fields: byId("extract-fields").value,
+        provider: byId("extract-provider").value,
+        model: byId("extract-model").value,
+        instructions: byId("extract-instructions").value,
+        listings: byId("extract-listings").checked
+      }));
+    } catch (e) { /* storage unavailable */ }
+  };
+  var loadSettings = function () {
+    try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null"); } catch (e) { return null; }
+  };
+  var saved = loadSettings();
+
+  var extractRequest = function () {
+    if (!byId("extract-on").checked) return null;
+    return {
+      fields: byId("extract-fields").value,
+      provider: byId("extract-provider").value || null,
+      model: byId("extract-model").value || null,
+      instructions: byId("extract-instructions").value.trim(),
+      onlyListings: byId("extract-listings").checked
+    };
+  };
+
+  var shortModel = function (id) { return String(id || "").replace(/^models\//, ""); };
+
+  var providerNote = function () {
+    var note = byId("provider-note");
+    note.textContent = "";
+    var id = byId("extract-provider").value;
+    var add = function (node) { note.appendChild(typeof node === "string" ? document.createTextNode(node) : node); };
+    var code = function (text) { return el("code", null, text); };
+    if (!id) {
+      add("Free. Uses what pages state themselves: their address, embedded data and lines like “Deadline: …”.");
+    } else {
+      var p = state.providers.find(function (x) { return x.id === id; });
+      if (p && p.keyEnv) { add("Key found in "); add(code(p.keyEnv)); add(". Only details the page does not state plainly go to the AI, a few pages a minute."); }
+      else if (p) add("Runs on this computer. Ollama must be installed and running.");
+    }
+    var missing = state.providers.filter(function (x) { return x.keyEnv && !x.configured; });
+    if (missing.length) {
+      add(" To add another: set ");
+      missing.forEach(function (x, i) { if (i) add(i === missing.length - 1 ? " or " : ", "); add(code(x.keyEnv)); });
+      add(", then restart scraby ui.");
+    }
+  };
+
+  var modelsLoaded = {};
+  var loadModels = async function () {
+    var id = byId("extract-provider").value;
+    var select = byId("extract-model");
+    var keep = select.value || (saved && saved.provider === id ? saved.model : "");
+    select.textContent = "";
+    var auto = el("option", null, id ? "Automatic (loading…)" : "Not needed without AI");
+    auto.value = "";
+    select.appendChild(auto);
+    if (!id) return;
+    try {
+      var data = modelsLoaded[id];
+      if (!data) {
+        var res = await fetch("/api/ai/models?provider=" + encodeURIComponent(id), { headers: { "x-scraby-token": TOKEN } });
+        data = await res.json();
+        if (!res.ok) throw new Error(data && data.error ? data.error : "HTTP " + res.status);
+        modelsLoaded[id] = data;
+      }
+      if (byId("extract-provider").value !== id) return;
+      auto.textContent = "Automatic" + (data.preferred ? ": " + shortModel(data.preferred) : "");
+      data.models.slice().sort().forEach(function (m) {
+        var o = el("option", null, shortModel(m));
+        o.value = m;
+        select.appendChild(o);
+      });
+      if (keep && data.models.indexOf(keep) >= 0) select.value = keep;
+    } catch (err) {
+      auto.textContent = "Automatic (could not list models)";
+      byId("provider-note").appendChild(el("span", "err-tag", " " + (err && err.message ? err.message : err)));
+    }
+  };
+
+  var loadProviders = async function () {
+    try {
+      var res = await fetch("/api/ai", { headers: { "x-scraby-token": TOKEN } });
+      if (!res.ok) return;
+      var data = await res.json();
+      state.providers = data.providers || [];
+      var select = byId("extract-provider");
+      state.providers.forEach(function (p) {
+        var o = el("option", null, p.label + (p.configured ? "" : " (no key set)"));
+        o.value = p.id;
+        o.disabled = !p.configured;
+        select.appendChild(o);
+      });
+      var wanted = saved ? saved.provider : null;
+      var ready = state.providers.filter(function (p) { return p.configured && p.keyEnv; });
+      if (wanted !== null && wanted !== undefined && (wanted === "" || state.providers.some(function (p) { return p.id === wanted && p.configured; }))) select.value = wanted;
+      else if (ready.length) select.value = ready[0].id;
+    } catch (e) { /* the page still works without AI */ }
+    providerNote();
+    loadModels();
+  };
+
+  var applySaved = function () {
+    if (!saved) return;
+    byId("extract-on").checked = Boolean(saved.on);
+    if (typeof saved.fields === "string" && saved.fields.trim()) byId("extract-fields").value = saved.fields;
+    if (typeof saved.instructions === "string") byId("extract-instructions").value = saved.instructions;
+    if (typeof saved.listings === "boolean") byId("extract-listings").checked = saved.listings;
+  };
+
+  /* ---------- Extraction results ---------- */
+
+  var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var formatDate = function (value) {
+    var m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value || "");
+    if (!m) return value;
+    var month = MONTH_NAMES[Number(m[2]) - 1];
+    if (!month) return value;
+    return (m[3] ? Number(m[3]) + " " : "") + month + " " + m[1];
+  };
+
+  var dueBadge = function (value) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+    if (!m) return null;
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var days = Math.round((new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() - today.getTime()) / 86400000);
+    if (days < 0) return el("span", "due closed", "Closed");
+    if (days === 0) return el("span", "due soon", "Closes today");
+    if (days <= 7) return el("span", "due soon", "in " + plural(days, "day", "days"));
+    return el("span", "due open", "in " + plural(days, "day", "days"));
+  };
+
+  var sourceDot = function (source) {
+    if (!source) return null;
+    var dot = el("i", "src " + (source === "ai" ? "ai" : "free"));
+    dot.title = source === "ai" ? "Read by AI" : source === "page" ? "From the page address or text" : "From the data the page embeds";
+    return dot;
+  };
+
+  var isWebLink = function (value) { return /^https?:\/\/\S+$/i.test(value || ""); };
+
+  /** One value, formatted the same way in the table and the details card */
+  var valueNode = function (field, value, source, clamp) {
+    var box = el(clamp ? "div" : "span", clamp ? "cell" : null);
+    if (!value) {
+      box.appendChild(el("span", "missing", "—"));
+      return box;
+    }
+    if (isWebLink(value) && field.kind !== "description") {
+      var a = el("a", null, clamp ? pathOf(value) : value);
+      a.href = value;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.title = value;
+      box.appendChild(a);
+    } else if (field.isDate) {
+      if (clamp) box.className = "cell date";
+      box.appendChild(document.createTextNode(formatDate(value)));
+      box.title = value;
+      if (field.kind === "closing") { var due = dueBadge(value); if (due) box.appendChild(due); }
+    } else {
+      if (clamp && field.kind === "title") box.className = "cell strong";
+      box.appendChild(document.createTextNode(value));
+      if (clamp) box.title = value;
+    }
+    var dot = sourceDot(source);
+    if (dot) box.appendChild(dot);
+    return box;
+  };
+
+  var startExtract = function (event) {
+    state.extract = event;
+    state.results = new Map();
+    byId("viewbar").hidden = false;
+    var head = byId("table-head");
+    head.textContent = "";
+    event.fields.forEach(function (f) {
+      var th = el("th");
+      var b = el("button", null, f.label);
+      b.type = "button";
+      b.addEventListener("click", function () {
+        state.sort = state.sort.key === f.key ? { key: f.key, dir: -state.sort.dir } : { key: f.key, dir: 1 };
+        renderTable();
+      });
+      th.dataset.key = f.key;
+      th.appendChild(b);
+      head.appendChild(th);
+    });
+    var who = event.provider ? event.provider + " (" + shortModel(event.model) + ")" : "free page data only";
+    byId("waiting-text").textContent = "Reading details with " + who + ".";
+    renderTable();
+  };
+
+  var addResult = function (result) {
+    state.results.set(result.url, result);
+    queueTable();
+    updateStatus();
+    var page = state.pages[state.selected];
+    if (page && page.finalUrl === result.url) renderDocFields(page);
+  };
+
+  var queueTable = function () {
+    if (state.tableQueued) return;
+    state.tableQueued = true;
+    requestAnimationFrame(function () { state.tableQueued = false; renderTable(); });
+  };
+
+  var listingResults = function () {
+    return Array.from(state.results.values()).filter(function (r) { return !r.skipped; });
+  };
+
+  var renderTable = function () {
+    if (!state.extract) return;
+    var fields = state.extract.fields;
+    var all = Array.from(state.results.values());
+    var rows = all.filter(function (r) { return state.showSkipped || !r.skipped; });
+    var key = state.sort.key;
+    if (key) {
+      rows.sort(function (a, b) {
+        var x = a.values[key] || "";
+        var y = b.values[key] || "";
+        if (!x && y) return 1;
+        if (x && !y) return -1;
+        return x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" }) * state.sort.dir;
+      });
+    }
+    byId("table-head").querySelectorAll("th").forEach(function (th) {
+      if (th.dataset.key === key) th.setAttribute("aria-sort", state.sort.dir > 0 ? "ascending" : "descending");
+      else th.removeAttribute("aria-sort");
+    });
+
+    var body = byId("table-body");
+    body.textContent = "";
+    rows.forEach(function (r) {
+      var tr = el("tr", r.skipped ? "skipped" : null);
+      tr.dataset.url = r.url;
+      if (r.skipped) {
+        var td = el("td");
+        td.colSpan = fields.length;
+        td.textContent = pathOf(r.url) + " — " + r.skipped;
+        tr.appendChild(td);
+      } else {
+        fields.forEach(function (f, i) {
+          var cell = el("td");
+          cell.appendChild(valueNode(f, r.values[f.key], r.sources[f.key], true));
+          if (i === 0 && r.error) {
+            var tag = el("div", "err-tag", "AI step failed");
+            tag.title = r.error;
+            cell.appendChild(tag);
+          }
+          tr.appendChild(cell);
+        });
+      }
+      body.appendChild(tr);
+    });
+
+    var listings = all.length - all.filter(function (r) { return r.skipped; }).length;
+    var skippedCount = all.length - listings;
+    byId("table-stats").textContent = plural(listings, "result", "results") + (skippedCount ? " · " + plural(skippedCount, "page", "pages") + " skipped as not a single listing" : "");
+    byId("table-empty").hidden = rows.length > 0;
+    byId("view-table-n").textContent = fmt(listings);
+  };
+
+  var renderDocFields = function (page) {
+    var card = byId("doc-fields");
+    var body = byId("doc-fields-body");
+    if (!state.extract) { card.hidden = true; return; }
+    card.hidden = false;
+    body.textContent = "";
+    var r = state.results.get(page.finalUrl);
+    if (!r) { body.appendChild(el("p", "fields-note", state.running ? "Reading details…" : "No details for this page.")); return; }
+    if (r.skipped) { body.appendChild(el("p", "fields-note", "Skipped: " + r.skipped + ". Turn off “Only pages about one opportunity” in Options to include pages like this.")); return; }
+    var dl = el("dl");
+    state.extract.fields.forEach(function (f) {
+      dl.appendChild(el("dt", null, f.label));
+      var dd = el("dd");
+      dd.appendChild(valueNode(f, r.values[f.key], r.sources[f.key], false));
+      dl.appendChild(dd);
+    });
+    body.appendChild(dl);
+    if (r.error) body.appendChild(el("p", "fields-note", "The AI step failed, so only free details are shown: " + r.error));
+  };
+
+  var setView = function (view) {
+    state.view = view;
+    var table = view === "table";
+    byId("view-pages").setAttribute("aria-pressed", String(!table));
+    byId("view-table").setAttribute("aria-pressed", String(table));
+    byId("table-view").hidden = !table;
+    document.querySelector(".reader").hidden = table;
+    byId("sidebar").hidden = table || state.pages.length === 0;
+    byId("layout").classList.toggle("no-sidebar", table || state.pages.length === 0);
+    if (table) renderTable();
+  };
+
+  // Spreadsheet apps run cells that start with = + - @ as formulas; a leading quote keeps them text
+  var csvCell = function (value) {
+    var s = value === null || value === undefined ? "" : String(value);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+
+  var exportRows = function () {
+    var fields = state.extract ? state.extract.fields : [];
+    var hasLink = fields.some(function (f) { return f.kind === "link"; });
+    return listingResults().map(function (r) {
+      var row = {};
+      fields.forEach(function (f) { row[f.label] = r.values[f.key] || null; });
+      if (!hasLink) row["Page"] = r.url;
+      return row;
+    });
   };
 
   /* ---------- Wiring ---------- */
@@ -929,6 +1409,46 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
     });
     download(siteName() + "-pages.jsonl", lines.join("\n") + "\n", "application/x-ndjson");
   });
+
+  byId("extract-on").addEventListener("change", function () {
+    byId("extract-box").hidden = !byId("extract-on").checked;
+    saveSettings();
+  });
+  byId("extract-provider").addEventListener("change", function () { providerNote(); loadModels(); saveSettings(); });
+  ["extract-fields", "extract-model", "extract-instructions", "extract-listings"].forEach(function (id) {
+    byId(id).addEventListener("change", saveSettings);
+  });
+
+  byId("view-pages").addEventListener("click", function () { setView("pages"); });
+  byId("view-table").addEventListener("click", function () { setView("table"); });
+  byId("show-skipped").addEventListener("change", function () { state.showSkipped = byId("show-skipped").checked; renderTable(); });
+
+  byId("table-body").addEventListener("click", function (e) {
+    if (e.target.closest("a")) return;
+    var tr = e.target.closest("tr");
+    var index = tr ? state.byUrl.get(tr.dataset.url) : undefined;
+    if (index !== undefined) { setView("pages"); select(index); }
+  });
+
+  byId("export-csv").addEventListener("click", function () {
+    var rows = exportRows();
+    if (!rows.length) return;
+    var headers = Object.keys(rows[0]);
+    var lines = [headers.map(csvCell).join(",")].concat(rows.map(function (row) {
+      return headers.map(function (h) { return csvCell(row[h]); }).join(",");
+    }));
+    // The byte order mark makes Excel read the file as UTF-8
+    download(siteName() + "-details.csv", "﻿" + lines.join("\r\n") + "\r\n", "text/csv");
+  });
+
+  byId("export-json").addEventListener("click", function () {
+    var rows = exportRows();
+    if (rows.length) download(siteName() + "-details.json", JSON.stringify(rows, null, 2) + "\n", "application/json");
+  });
+
+  applySaved();
+  byId("extract-box").hidden = !byId("extract-on").checked;
+  loadProviders();
 })();
 </script>
 </body>
