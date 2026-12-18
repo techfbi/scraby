@@ -53,6 +53,7 @@
     "commander": "15.1.0",
     "domhandler": "5.0.3",
     "ipaddr.js": "2.5.0",
+    "marked": "18.2.1",
     "robots-parser": "3.1.2",
     "turndown": "7.2.5",
     "undici": "8.14.1"

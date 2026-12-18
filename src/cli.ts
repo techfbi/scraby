@@ -3,12 +3,15 @@ import { runCli } from "./cli-core.js";
 
 const controller = new AbortController();
 let interrupted = false;
+const isUi = process.argv[2] === "ui";
 
 // First Ctrl+C finishes the pages in flight and writes what was saved; a second one quits at once
 process.on("SIGINT", () => {
   if (interrupted) process.exit(130);
   interrupted = true;
-  process.stderr.write("\nStopping after the pages in flight. Press Ctrl+C again to quit now.\n");
+  process.stderr.write(
+    isUi ? "\nStopping the web interface.\n" : "\nStopping after the pages in flight. Press Ctrl+C again to quit now.\n",
+  );
   controller.abort();
 });
 

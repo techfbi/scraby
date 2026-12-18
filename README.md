@@ -17,6 +17,7 @@ scraby reads a site the way a careful person would: it follows robots.txt, waits
 - [Features](#features)
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Web interface](#web-interface)
 - [Output](#output)
 - [Command line options](#command-line-options)
 - [Using it as a library](#using-it-as-a-library)
@@ -100,6 +101,88 @@ Saved 2 pages to /home/me/scraby-output in 3.1s. Skipped: 1 robots.
 ```
 
 Press **Ctrl+C** once to stop after the pages in flight are saved, or twice to quit at once.
+
+## Web interface
+
+Prefer clicking to typing? Start the web interface:
+
+```bash
+scraby ui
+```
+
+It opens a page in your browser. Paste a link, press **Crawl**, and pages appear on the left as they are saved. Each one opens in a clean reader view. You can also:
+
+- switch to the raw **Markdown** or the **Chunks** a RAG pipeline would get
+- filter pages by title or address, and move between them with <kbd>j</kbd> / <kbd>k</kbd>
+- copy or download one page, or export everything as `.md` or `.jsonl`
+- see why pages were skipped, in plain language, with a one click retry when a site redirects to another host (for example `example.com` to `www.example.com`)
+
+**Options** sets the depth, the page limit (up to 500), subdomains and JavaScript rendering. The same politeness and security rules as the command line apply.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `-p, --port <n>` | `7357` | Port on `127.0.0.1`. If the default is taken, a free port is used. |
+| `--no-open` | | Print the address instead of opening the browser. |
+| `--browser <channel>` | | Installed browser for JavaScript rendering, such as `chrome` or `msedge`. |
+| `--proxies <file>` | | Proxy list, as for the command line. |
+| `--user-agent <ua>` | `scraby/<version> (+repo)` | User-Agent header. |
+| `--allow-private-network` | off | Allow crawling localhost and private networks. Only for your own sites. |
+
+Press **Ctrl+C** in the terminal to stop it.
+
+### Extract details into a table
+
+Want specific details from every page, like the title, closing date and link of each job or scholarship? Open **Options**, tick **Extract details from each page**, and list the fields you want, one per line:
+
+```text
+Title
+Date posted
+Description
+Link
+Closing date
+Eligibility
+Salary: yearly, in USD
+```
+
+Text after a colon is a hint for that field. Results appear in the **Table** view, one row per listing, with closing dates marked as closed, closing soon, or how many days are left. Download them as CSV (opens in Excel) or JSON. Each page in the reader also shows its details.
+
+scraby fills each field from the cheapest source that has it:
+
+1. **The page itself, free.** The page address, the data many sites embed for search engines (schema.org `JobPosting`, `Event`, `Article` ...) and plainly written lines such as `Deadline: January 4th, 2027`.
+2. **An AI model, only for what is still missing.** Pick one under **AI for details the page does not state plainly**, or choose **No AI** to stay completely free.
+
+Pages that are lists, categories, menus or contact pages are skipped before any AI call. Untick **Only pages about one opportunity** to include them.
+
+#### AI keys
+
+scraby reads keys only from `SCRABY_` environment variables, never from shared names like `GEMINI_API_KEY`, so other tools on your computer cannot pick up scraby's key and the other way round.
+
+| Provider | Variable | Get a key |
+| --- | --- | --- |
+| Google Gemini (free tier) | `SCRABY_GEMINI_API_KEY` | [aistudio.google.com](https://aistudio.google.com) → Get API key |
+| Groq (free tier) | `SCRABY_GROQ_API_KEY` | [console.groq.com/keys](https://console.groq.com/keys) |
+| OpenRouter (free models) | `SCRABY_OPENROUTER_API_KEY` | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| Ollama, on your computer | none | [ollama.com](https://ollama.com) |
+
+Set a key once, then open a new terminal so it takes effect:
+
+```powershell
+# Windows (PowerShell)
+setx SCRABY_GEMINI_API_KEY "your-key"
+```
+
+```bash
+# macOS / Linux: add this line to ~/.bashrc or ~/.zshrc
+export SCRABY_GEMINI_API_KEY="your-key"
+```
+
+Keep keys out of project files and out of chats. scraby only sends a key to its provider, and never to the page in your browser.
+
+The model is picked automatically from the ones your key can use. For Gemini that is the newest stable flash-lite model, which answers in seconds on the free tier, while the larger models are often busy or out of free quota. You can choose another under **Model**. Calls are paced to a few per minute and retried when the provider asks to slow down.
+
+Free tiers have limits that change often, and some, such as Gemini's free tier, may use what you send to improve the provider's products. Only extract from public pages, and do not send anything private.
+
+The interface only listens on your own machine (`127.0.0.1`). Other websites open in your browser cannot use it: every request needs a random key that only the interface page knows, and requests made under any other host name are refused.
 
 ## Output
 
@@ -330,6 +413,7 @@ Crawlers fetch content that strangers control, so scraby treats every response a
 - **Time limits.** Each request has a time limit, and pages built to make parsers hang (long whitespace runs, extreme nesting) are capped or refused.
 - **Safe file names.** Output files are named from URLs in a way that cannot escape the output folder, whatever the URL contains.
 - **Safe Markdown links.** `javascript:` and other unsafe links are dropped from the Markdown output.
+- **Local only web interface.** `scraby ui` listens on `127.0.0.1` only, needs a per run random key on every request, refuses other host names (DNS rebinding) and cross-site requests, and shows crawled pages under a strict Content-Security-Policy with any raw HTML escaped.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
