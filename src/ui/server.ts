@@ -3,7 +3,17 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { AiError, createAiClient, keyFor, PROVIDERS, type AiClient, type AiProvider } from "../ai.js";
 import { crawl, CrawlConfigError, type CrawledPage, type CrawlIssue, type CrawlOptions, type RenderMode } from "../crawler.js";
-import { createFieldExtractor, parseFieldSpecs, type FieldExtractor, type FieldSpec } from "../fields.js";
+import {
+  createFieldExtractor,
+  dateFilterReason,
+  freeValues,
+  hasDateFilters,
+  localToday,
+  parseFieldSpecs,
+  type DateFilters,
+  type FieldExtractor,
+  type FieldSpec,
+} from "../fields.js";
 import { RenderUnavailableError } from "../render.js";
 import { VERSION } from "../version.js";
 import { renderMarkdown } from "./markdown.js";
@@ -54,6 +64,40 @@ export interface ExtractRequest {
   provider: string | null;
   model: string | null;
   onlyListings: boolean;
+  dates: DateFilters;
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+const parseDates = (value: unknown): DateFilters => {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object") throw new BadRequest(400, "dates must be an object");
+  const d = value as Record<string, unknown>;
+  const out: DateFilters = { openOnly: d.openOnly === true };
+  for (const key of ["postedFrom", "postedTo", "closingFrom", "closingTo"] as const) {
+    const v = d[key];
+    if (v === undefined || v === null || v === "") continue;
+    if (typeof v !== "string" || !ISO_DAY.test(v) || Number.isNaN(Date.parse(v))) throw new BadRequest(400, `${key} must be a date like 2027-01-31`);
+    out[key] = v;
+  }
+  if (out.postedFrom && out.postedTo && out.postedFrom > out.postedTo) throw new BadRequest(400, "The posted date range ends before it starts");
+  if (out.closingFrom && out.closingTo && out.closingFrom > out.closingTo) throw new BadRequest(400, "The closing date range ends before it starts");
+  return out;
+};
+
+/** A date filter needs its date as a field; add it when the list lacks one */
+const withFilterFields = (fields: FieldSpec[], dates: DateFilters): FieldSpec[] => {
+  const out = [...fields];
+  const add = (label: string): void => {
+    const [spec] = parseFieldSpecs(label);
+    if (!spec) return;
+    let key = spec.key;
+    for (let n = 2; out.some((f) => f.key === key); n++) key = `${spec.key}_${n}`;
+    out.push({ ...spec, key });
+  };
+  if ((dates.openOnly || dates.closingFrom || dates.closingTo) && !out.some((f) => f.kind === "closing")) add("Closing date");
+  if ((dates.postedFrom || dates.postedTo) && !out.some((f) => f.kind === "posted")) add("Date posted");
+  return out;
 }
 
 interface CrawlRequest {
@@ -140,7 +184,8 @@ const parseExtract = (value: unknown): ExtractRequest | null => {
   const provider = typeof e.provider === "string" && e.provider ? e.provider : null;
   if (provider !== null && !PROVIDERS[provider]) throw new BadRequest(400, `Unknown AI provider "${provider}"`);
   const model = typeof e.model === "string" && e.model.trim() ? e.model.trim().slice(0, 200) : null;
-  return { fields, instructions, provider, model, onlyListings: e.onlyListings !== false };
+  const dates = parseDates(e.dates);
+  return { fields: withFilterFields(fields, dates), instructions, provider, model, onlyListings: e.onlyListings !== false, dates };
 };
 
 const sameToken = (given: string | string[] | undefined, expected: Buffer): boolean => {
@@ -267,7 +312,11 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
     spec: ExtractRequest,
   ): Promise<{ extractor: FieldExtractor; provider: string | null; model: string | null }> => {
     if (!spec.provider) {
-      return { extractor: createFieldExtractor({ fields: spec.fields, onlyListings: spec.onlyListings }), provider: null, model: null };
+      return {
+        extractor: createFieldExtractor({ fields: spec.fields, onlyListings: spec.onlyListings, dates: spec.dates }),
+        provider: null,
+        model: null,
+      };
     }
     const provider = PROVIDERS[spec.provider] as AiProvider;
     const client = aiClientFor(provider);
@@ -281,6 +330,7 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
       instructions: spec.instructions,
       onlyListings: spec.onlyListings,
       ai: { client, model, maxPageChars: provider.maxPageChars },
+      dates: spec.dates,
     });
     return { extractor, provider: provider.label, model };
   };
@@ -386,6 +436,17 @@ export const startUiServer = async (options: UiServerOptions = {}): Promise<UiSe
           await send({ type: "page", page: toUiPage(page) });
           extractFields(page);
         },
+        // Old or closed posts mostly link to more of the same through
+        // "related posts"; when the page itself states dates outside the
+        // filters, its links are not followed
+        followLinks:
+          request.extract && hasDateFilters(request.extract.dates)
+            ? (page) => {
+                const spec = request.extract as ExtractRequest;
+                const { values } = freeValues(spec.fields, { ...page, links: [], chunks: [], status: 200, lang: "", canonical: null, wordCount: 0, rendered: false, fetchedAt: "" });
+                return dateFilterReason(spec.fields, values, spec.dates, localToday()) === null;
+              }
+            : undefined,
         onIssue: (issue: CrawlIssue) => {
           void send({ type: "issue", issue });
         },

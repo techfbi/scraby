@@ -29,6 +29,8 @@ beforeAll(async () => {
       [],
       ld({ "@graph": [{ "@type": "WebPage" }, { "@type": "Article", headline: "Media Fellowship 2027", datePublished: "2026-12-10T08:00:00+00:00" }] }),
     ),
+    "/jobs/old-post": article("Award 2013", ["/jobs/older"], ld({ "@type": "Article", headline: "Award 2013", datePublished: "2013-04-02T08:00:00+00:00" })),
+    "/jobs/older": article("Award 2012", [], ld({ "@type": "Article", headline: "Award 2012", datePublished: "2012-03-01" })),
     "/slow": (_req, res) => {
       setTimeout(() => {
         res.writeHead(200, { "content-type": "text/html" });
@@ -279,6 +281,28 @@ describe("field extraction", () => {
     expect(asked[0]).toContain("closing_date");
     expect(asked[0]).not.toContain('\\"title\\": string');
     expect(list.at(-1)?.type).toBe("done");
+  });
+
+  it("leaves out old posts by date, without following their links", async () => {
+    const { server, token } = await start();
+    const list = await events(
+      await post(server.url, token, { url: `${site.url}/jobs/old-post`, depth: 1, extract: { fields: "Title", provider: null, dates: { postedFrom: "2026-01-01" } } }),
+    );
+    // The filter needs a posted date, so that field is added
+    const setup = list.find((e) => e.type === "extract") as unknown as { fields: { key: string }[] };
+    expect(setup.fields.map((f) => f.key)).toEqual(["title", "date_posted"]);
+    const result = list.find((e) => e.type === "fields") as unknown as { result: { skipped: string; outOfDateRange: boolean } };
+    expect(result.result).toMatchObject({ skipped: "Posted 2013-04-02, before 2026-01-01", outOfDateRange: true });
+    expect(list.filter((e) => e.type === "page").length).toBe(1);
+    expect(site.hits).not.toContain("/jobs/older");
+  });
+
+  it("refuses dates that are not real dates or ranges that end before they start", async () => {
+    const { server, token } = await start();
+    const bad = async (dates: unknown) => (await post(server.url, token, { url: `${site.url}/`, extract: { fields: "Title", provider: null, dates } })).status;
+    expect(await bad({ postedFrom: "last week" })).toBe(400);
+    expect(await bad({ closingFrom: "2027-02-01", closingTo: "2027-01-01" })).toBe(400);
+    expect(await bad({ openOnly: true, postedFrom: "2026-01-01" })).toBe(200);
   });
 
   it("works with no AI at all", async () => {
