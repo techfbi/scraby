@@ -153,6 +153,14 @@ scraby fills each field from the cheapest source that has it:
 
 Pages that are lists, categories, menus or contact pages are skipped before any AI call. Untick **Only pages about one opportunity** to include them.
 
+Under **Dates** you can leave out what you do not want:
+
+- **Only open opportunities** (on by default) drops listings whose closing date has passed.
+- **Posted** keeps listings posted in the last 7, 30 or 90 days, the last year, or between two dates.
+- **Closing between two dates** keeps listings that close in that window.
+
+A filter that needs a date adds that field to the table if your list lacks it. Pages whose dates the page states plainly are judged before any AI call, and links from pages left out by date are not followed, so a crawl does not drift into years-old posts. Pages without a date are kept.
+
 #### AI keys
 
 scraby reads keys only from `SCRABY_` environment variables, never from shared names like `GEMINI_API_KEY`, so other tools on your computer cannot pick up scraby's key and the other way round.
