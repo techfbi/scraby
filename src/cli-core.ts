@@ -1,9 +1,11 @@
+import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { crawl, CrawlConfigError, type CrawlIssue, type RenderMode } from "./crawler.js";
 import { createWriter, OutputPathError, type OutputFormat } from "./output.js";
 import { NoHealthyProxyError, parseProxyList } from "./proxies.js";
 import { RenderUnavailableError } from "./render.js";
+import { startUiServer, type UiServer } from "./ui/server.js";
 import { DEFAULT_USER_AGENT, VERSION } from "./version.js";
 
 export interface CliIo {
@@ -12,7 +14,30 @@ export interface CliIo {
   env: NodeJS.ProcessEnv;
   /** Lets the caller stop the crawl, wired to Ctrl+C by the real CLI */
   signal?: AbortSignal;
+  /** Opens a URL in the browser; defaults to the system browser */
+  openUrl?: (url: string) => void;
 }
+
+export const DEFAULT_UI_PORT = 7357;
+
+/** Opens a URL in the default browser. Failures are ignored; the URL is printed anyway. */
+export const openInBrowser = (url: string): void => {
+  // Only ever called with the local interface address, never with outside input
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) return;
+  const [command, args, verbatim] =
+    process.platform === "win32"
+      ? (["cmd", ["/c", "start", '""', url], true] as const)
+      : process.platform === "darwin"
+        ? (["open", [url], false] as const)
+        : (["xdg-open", [url], false] as const);
+  try {
+    const child = spawn(command, [...args], { detached: true, stdio: "ignore", windowsVerbatimArguments: verbatim });
+    child.on("error", () => undefined);
+    child.unref();
+  } catch {
+    // No browser opener available, the printed URL is enough
+  }
+};
 
 // Exit codes: 0 done, 1 the crawl failed, 2 bad input
 export const EXIT = { ok: 0, failed: 1, usage: 2 } as const;
@@ -79,10 +104,79 @@ const buildProgram = (): Command =>
     .option("--no-chunks", "do not split pages into chunks")
     .option("--allow-private-network", "allow localhost and private networks (only for your own sites)", false)
     .option("-v, --verbose", "print every skipped page and why", false)
-    .option("-q, --quiet", "print only the summary", false);
+    .option("-q, --quiet", "print only the summary", false)
+    .addHelpText("after", "\nWeb interface:\n  scraby ui    open a page in your browser to crawl sites and read the results (scraby ui --help)");
+
+const buildUiProgram = (): Command =>
+  new Command()
+    .name("scraby ui")
+    .description("Open the scraby web interface: paste a link, watch the crawl, read every page in a clean reader.")
+    .addOption(
+      new Option("-p, --port <n>", "port to listen on, on 127.0.0.1 only").default(DEFAULT_UI_PORT).argParser(wholeNumber("port", 0, 65535)),
+    )
+    .option("--no-open", "do not open the browser")
+    .option("--browser <channel>", "installed browser for JavaScript rendering, for example chrome or msedge")
+    .option("--proxies <file>", "file with one proxy per line; SCRABY_PROXIES env var also works")
+    .option("--user-agent <ua>", "User-Agent header", DEFAULT_USER_AGENT)
+    .option("--allow-private-network", "allow localhost and private networks (only for your own sites)", false);
+
+const untilAborted = (signal: AbortSignal | undefined): Promise<void> =>
+  new Promise((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) return resolve();
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+
+const runUi = async (args: string[], io: CliIo): Promise<number> => {
+  const program = buildUiProgram();
+  program.exitOverride();
+  program.configureOutput({ writeOut: (s) => io.out(s.trimEnd()), writeErr: (s) => io.err(s.trimEnd()) });
+  try {
+    program.parse(args, { from: "user" });
+  } catch (err) {
+    return (err as { code?: string }).code === "commander.helpDisplayed" ? EXIT.ok : EXIT.usage;
+  }
+  const o = program.opts();
+
+  const { proxies, errors } = await loadProxies(o.proxies as string | undefined, io.env);
+  if (errors.length) {
+    for (const e of errors) io.err(`proxy list: ${e}`);
+    return EXIT.usage;
+  }
+
+  const settings = {
+    env: io.env,
+    allowPrivateNetwork: Boolean(o.allowPrivateNetwork),
+    userAgent: o.userAgent as string,
+    browserChannel: o.browser as string | undefined,
+    proxies,
+  };
+  const port = o.port as number;
+  let server: UiServer;
+  try {
+    server = await startUiServer({ ...settings, port });
+  } catch (err) {
+    const inUse = (err as { code?: string }).code === "EADDRINUSE";
+    // The default port being taken is not the user's problem; pick a free one
+    if (inUse && program.getOptionValueSource("port") === "default") {
+      server = await startUiServer({ ...settings, port: 0 });
+    } else {
+      io.err(inUse ? `error: port ${port} is already in use. Pick another with --port.` : `error: ${(err as Error).message}`);
+      return EXIT.failed;
+    }
+  }
+
+  io.out(`scraby web interface: ${server.url}`);
+  io.out("Press Ctrl+C to stop.");
+  if (o.open !== false) (io.openUrl ?? openInBrowser)(server.url);
+  await untilAborted(io.signal);
+  await server.close();
+  return EXIT.ok;
+};
 
 /** Runs the CLI with the given arguments (without "node" and the script path). Returns the exit code. */
 export const runCli = async (args: string[], io: CliIo): Promise<number> => {
+  if (args[0] === "ui") return runUi(args.slice(1), io);
   const program = buildProgram();
   let exitCode: number = EXIT.ok;
   program.exitOverride();

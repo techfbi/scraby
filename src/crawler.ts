@@ -49,6 +49,11 @@ export interface CrawlOptions {
   /** Stops the crawl; pages already in flight finish first */
   signal?: AbortSignal;
   onPage?: (page: CrawledPage) => void | Promise<void>;
+  /**
+   * Asked before a page's links are queued; return false to not follow
+   * them, for example from an old post whose links lead to more old posts.
+   */
+  followLinks?: (page: Pick<CrawledPage, "url" | "finalUrl" | "depth" | "title" | "description" | "markdown" | "structured">) => boolean;
   onIssue?: (issue: CrawlIssue) => void;
   onLog?: (message: string) => void;
   /** Test hook passed to the fetcher */
@@ -68,6 +73,8 @@ export interface CrawledPage {
   wordCount: number;
   links: string[];
   chunks: Chunk[];
+  /** schema.org items embedded in the page as JSON-LD, such as JobPosting or Article */
+  structured: Record<string, unknown>[];
   rendered: boolean;
   fetchedAt: string;
 }
@@ -133,6 +140,18 @@ const parseXRobotsTag = (value: string | undefined, token: string): { noindex: b
   return result;
 };
 
+/**
+ * A host and its www. twin are one site: example.com often redirects to
+ * www.example.com or the other way round, and the crawl should follow.
+ * IP addresses and localhost have no twin.
+ */
+export const withWwwTwin = (hostname: string): string[] => {
+  const host = hostname.toLowerCase();
+  if (!host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":")) return [host];
+  if (host.startsWith("www.")) return [host, host.slice(4)];
+  return [host, `www.${host}`];
+};
+
 // Links read from one page at most, and links waiting in the queue at most,
 // so a page with a million links cannot exhaust memory
 const MAX_LINKS_PER_PAGE = 1000;
@@ -167,7 +186,7 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
   }
 
   const scope: ScopeRules = {
-    hosts: new Set([...starts.map((u) => new URL(u).hostname), ...(options.extraHosts ?? []).map((h) => h.toLowerCase())]),
+    hosts: new Set([...starts.flatMap((u) => withWwwTwin(new URL(u).hostname)), ...(options.extraHosts ?? []).map((h) => h.toLowerCase())]),
     allowSubdomains: options.allowSubdomains ?? false,
     include: (options.include ?? []).map(globToRegExp),
     exclude: (options.exclude ?? []).map(globToRegExp),
@@ -308,7 +327,23 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
     const noindex = page.robots.noindex || header.noindex;
     const nofollow = page.robots.nofollow || header.nofollow;
 
-    if (!nofollow && depth < maxDepth) enqueue(page.links, depth + 1);
+    const follow = (): boolean => {
+      if (!options.followLinks) return true;
+      try {
+        return options.followLinks({
+          url,
+          finalUrl: res.finalUrl,
+          depth,
+          title: page.title,
+          description: page.description,
+          markdown: page.markdown,
+          structured: page.structured,
+        });
+      } catch {
+        return true;
+      }
+    };
+    if (!nofollow && depth < maxDepth && follow()) enqueue(page.links, depth + 1);
     if (noindex) {
       issue({ url, depth, reason: "noindex", message: "Page asks not to be indexed" });
       return;
@@ -330,6 +365,7 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
       wordCount: page.wordCount,
       links: page.links,
       chunks,
+      structured: page.structured,
       rendered,
       fetchedAt: new Date().toISOString(),
     };

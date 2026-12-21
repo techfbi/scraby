@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { agentTokenOf, crawl, CrawlConfigError, type CrawledPage, type CrawlIssue, type CrawlOptions } from "../src/crawler.js";
+import { agentTokenOf, crawl, CrawlConfigError, withWwwTwin, type CrawledPage, type CrawlIssue, type CrawlOptions } from "../src/crawler.js";
 import { NoHealthyProxyError } from "../src/proxies.js";
 import { VERSION } from "../src/version.js";
 import { html, startConnectProxy, startServer, type TestProxy, type TestServer } from "./helpers/server.js";
@@ -93,6 +93,23 @@ describe("crawl", () => {
     expect(paths).not.toContain("/a/deep");
   });
 
+  it("does not queue links from pages the followLinks hook turns down, and survives a throwing hook", async () => {
+    const asked: string[] = [];
+    const { paths } = await run({
+      maxDepth: 2,
+      followLinks: (p) => {
+        asked.push(new URL(p.finalUrl).pathname);
+        return new URL(p.finalUrl).pathname !== "/a";
+      },
+    });
+    expect(asked).toContain("/a");
+    expect(paths).toContain("/a");
+    expect(paths).not.toContain("/a/deep");
+
+    const throwing = await run({ maxDepth: 2, followLinks: () => { throw new Error("boom"); } });
+    expect(throwing.paths).toContain("/a/deep");
+  });
+
   it("stops at maxPages", async () => {
     const { pages, summary } = await run({ maxPages: 2, concurrency: 4 });
     expect(pages).toHaveLength(2);
@@ -152,6 +169,15 @@ describe("misc", () => {
     expect(agentTokenOf("scraby/0.1.0 (+https://x)")).toBe("scraby");
     expect(agentTokenOf("My Bot")).toBe("My");
     expect(agentTokenOf("///")).toBe("scraby");
+  });
+
+  it("treats a host and its www. twin as one site, but nothing else", () => {
+    expect(withWwwTwin("opportunitiesforafricans.com")).toEqual(["opportunitiesforafricans.com", "www.opportunitiesforafricans.com"]);
+    expect(withWwwTwin("WWW.Example.com")).toEqual(["www.example.com", "example.com"]);
+    expect(withWwwTwin("docs.example.com")).toEqual(["docs.example.com", "www.docs.example.com"]);
+    expect(withWwwTwin("127.0.0.1")).toEqual(["127.0.0.1"]);
+    expect(withWwwTwin("localhost")).toEqual(["localhost"]);
+    expect(withWwwTwin("[::1]")).toEqual(["[::1]"]);
   });
 
   it("keeps VERSION in step with package.json", () => {

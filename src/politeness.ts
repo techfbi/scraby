@@ -56,7 +56,9 @@ export const createRobots = (options: RobotsOptions): Robots => {
         accept: ["text/plain", "text/html", "application/octet-stream", ""],
         maxBytes: ROBOTS_MAX_BYTES,
         proxyUrl,
-        noRetry: true,
+        // A single timeout or server error would otherwise close the whole
+        // site for this crawl, so robots.txt gets the usual retries
+        noRetry: Boolean(proxyUrl),
       });
       const robot = robotsParser(res.finalUrl, res.body);
       const delay = robot.getCrawlDelay(options.agentToken);
