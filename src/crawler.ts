@@ -49,6 +49,11 @@ export interface CrawlOptions {
   /** Stops the crawl; pages already in flight finish first */
   signal?: AbortSignal;
   onPage?: (page: CrawledPage) => void | Promise<void>;
+  /**
+   * Asked before a page's links are queued; return false to not follow
+   * them, for example from an old post whose links lead to more old posts.
+   */
+  followLinks?: (page: Pick<CrawledPage, "url" | "finalUrl" | "depth" | "title" | "description" | "markdown" | "structured">) => boolean;
   onIssue?: (issue: CrawlIssue) => void;
   onLog?: (message: string) => void;
   /** Test hook passed to the fetcher */
@@ -322,7 +327,23 @@ export const crawl = async (options: CrawlOptions): Promise<CrawlSummary> => {
     const noindex = page.robots.noindex || header.noindex;
     const nofollow = page.robots.nofollow || header.nofollow;
 
-    if (!nofollow && depth < maxDepth) enqueue(page.links, depth + 1);
+    const follow = (): boolean => {
+      if (!options.followLinks) return true;
+      try {
+        return options.followLinks({
+          url,
+          finalUrl: res.finalUrl,
+          depth,
+          title: page.title,
+          description: page.description,
+          markdown: page.markdown,
+          structured: page.structured,
+        });
+      } catch {
+        return true;
+      }
+    };
+    if (!nofollow && depth < maxDepth && follow()) enqueue(page.links, depth + 1);
     if (noindex) {
       issue({ url, depth, reason: "noindex", message: "Page asks not to be indexed" });
       return;

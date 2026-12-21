@@ -93,6 +93,23 @@ describe("crawl", () => {
     expect(paths).not.toContain("/a/deep");
   });
 
+  it("does not queue links from pages the followLinks hook turns down, and survives a throwing hook", async () => {
+    const asked: string[] = [];
+    const { paths } = await run({
+      maxDepth: 2,
+      followLinks: (p) => {
+        asked.push(new URL(p.finalUrl).pathname);
+        return new URL(p.finalUrl).pathname !== "/a";
+      },
+    });
+    expect(asked).toContain("/a");
+    expect(paths).toContain("/a");
+    expect(paths).not.toContain("/a/deep");
+
+    const throwing = await run({ maxDepth: 2, followLinks: () => { throw new Error("boom"); } });
+    expect(throwing.paths).toContain("/a/deep");
+  });
+
   it("stops at maxPages", async () => {
     const { pages, summary } = await run({ maxPages: 2, concurrency: 4 });
     expect(pages).toHaveLength(2);
