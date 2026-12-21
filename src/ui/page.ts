@@ -304,6 +304,17 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border);
 .options select { max-width: 100%; }
 .key-note { font-size: 12.5px; line-height: 1.45; }
 .key-note code { font: 11.5px var(--mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; color: var(--text); }
+.key-help { font-size: 12.5px; margin-top: -4px; }
+.key-help summary { cursor: pointer; color: var(--accent); font-weight: 500; width: max-content; }
+.key-help ul { margin: 6px 0 4px; padding-left: 18px; display: grid; gap: 4px; }
+.key-help .ok { color: var(--ok); font-weight: 600; }
+.dates { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.dates-title { font-size: 12px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.options .dates label.check { padding-bottom: 0; }
+.range { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.range input[type=date] { padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.page-item.out { opacity: 0.55; }
+.page-item.out .pi-depth { color: var(--danger); }
 
 /* Pages / Table switch */
 .viewbar { display: flex; gap: 6px; padding: 14px 24px 0; max-width: 1400px; margin: 0 auto; }
@@ -445,6 +456,10 @@ Closing date</textarea>
           <select id="extract-provider"><option value="">No AI: free page data only</option></select>
           <small id="provider-note" class="key-note"></small>
         </label>
+        <details class="key-help">
+          <summary>How to add an AI provider</summary>
+          <div id="provider-help" class="key-note"></div>
+        </details>
         <label>Model
           <select id="extract-model"><option value="">Automatic</option></select>
         </label>
@@ -452,6 +467,28 @@ Closing date</textarea>
           <input id="extract-instructions" type="text" maxlength="1000" placeholder="For example: amounts in USD, countries as a comma list">
         </label>
         <label class="check"><input id="extract-listings" type="checkbox" checked> Only pages about one opportunity (skip lists, menus, contact pages)</label>
+        <div class="dates">
+          <span class="dates-title">Dates</span>
+          <label class="check"><input id="open-only" type="checkbox" checked> Only open opportunities (closing date not passed)</label>
+          <label>Posted
+            <select id="posted-range">
+              <option value="">Any time</option>
+              <option value="7">In the last 7 days</option>
+              <option value="30">In the last 30 days</option>
+              <option value="90">In the last 3 months</option>
+              <option value="365">In the last year</option>
+              <option value="custom">Between two dates…</option>
+            </select>
+          </label>
+          <div id="posted-custom" class="range" hidden>
+            <input id="posted-from" type="date" aria-label="Posted from"><span>to</span><input id="posted-to" type="date" aria-label="Posted to">
+          </div>
+          <label class="check"><input id="closing-on" type="checkbox"> Closing between two dates</label>
+          <div id="closing-custom" class="range" hidden>
+            <input id="closing-from" type="date" aria-label="Closing from"><span>to</span><input id="closing-to" type="date" aria-label="Closing to">
+          </div>
+          <small>Pages without a date are kept. Pages left out by date never reach the AI, and their links are not followed.</small>
+        </div>
       </div>
     </div>
   </div>
@@ -673,7 +710,7 @@ Closing date</textarea>
     byId("go").hidden = running;
     byId("stop").hidden = !running;
     byId("url").readOnly = running;
-    ["depth", "max-pages", "render", "subdomains", "extract-on", "extract-fields", "extract-provider", "extract-model", "extract-instructions", "extract-listings"].forEach(function (id) { byId(id).disabled = running; });
+    ["depth", "max-pages", "render", "subdomains", "extract-on", "extract-fields", "extract-provider", "extract-model", "extract-instructions", "extract-listings", "open-only", "posted-range", "posted-from", "posted-to", "closing-on", "closing-from", "closing-to"].forEach(function (id) { byId(id).disabled = running; });
     clearInterval(state.timer);
     if (running) state.timer = setInterval(updateStatus, 1000);
     updateStatus();
@@ -1029,7 +1066,14 @@ Closing date</textarea>
         provider: byId("extract-provider").value,
         model: byId("extract-model").value,
         instructions: byId("extract-instructions").value,
-        listings: byId("extract-listings").checked
+        listings: byId("extract-listings").checked,
+        openOnly: byId("open-only").checked,
+        postedRange: byId("posted-range").value,
+        postedFrom: byId("posted-from").value,
+        postedTo: byId("posted-to").value,
+        closingOn: byId("closing-on").checked,
+        closingFrom: byId("closing-from").value,
+        closingTo: byId("closing-to").value
       }));
     } catch (e) { /* storage unavailable */ }
   };
@@ -1045,8 +1089,36 @@ Closing date</textarea>
       provider: byId("extract-provider").value || null,
       model: byId("extract-model").value || null,
       instructions: byId("extract-instructions").value.trim(),
-      onlyListings: byId("extract-listings").checked
+      onlyListings: byId("extract-listings").checked,
+      dates: datesRequest()
     };
+  };
+
+  var isoDay = function (d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  };
+
+  var datesRequest = function () {
+    var out = { openOnly: byId("open-only").checked };
+    var range = byId("posted-range").value;
+    if (range === "custom") {
+      if (byId("posted-from").value) out.postedFrom = byId("posted-from").value;
+      if (byId("posted-to").value) out.postedTo = byId("posted-to").value;
+    } else if (range) {
+      var since = new Date();
+      since.setDate(since.getDate() - Number(range));
+      out.postedFrom = isoDay(since);
+    }
+    if (byId("closing-on").checked) {
+      if (byId("closing-from").value) out.closingFrom = byId("closing-from").value;
+      if (byId("closing-to").value) out.closingTo = byId("closing-to").value;
+    }
+    return out;
+  };
+
+  var syncDateInputs = function () {
+    byId("posted-custom").hidden = byId("posted-range").value !== "custom";
+    byId("closing-custom").hidden = !byId("closing-on").checked;
   };
 
   var shortModel = function (id) { return String(id || "").replace(/^models\//, ""); };
@@ -1061,15 +1133,36 @@ Closing date</textarea>
       add("Free. Uses what pages state themselves: their address, embedded data and lines like “Deadline: …”.");
     } else {
       var p = state.providers.find(function (x) { return x.id === id; });
-      if (p && p.keyEnv) { add("Key found in "); add(code(p.keyEnv)); add(". Only details the page does not state plainly go to the AI, a few pages a minute."); }
+      if (p && p.keyEnv) add("Only details a page does not state plainly go to the AI, a few pages a minute.");
       else if (p) add("Runs on this computer. Ollama must be installed and running.");
     }
-    var missing = state.providers.filter(function (x) { return x.keyEnv && !x.configured; });
-    if (missing.length) {
-      add(" To add another: set ");
-      missing.forEach(function (x, i) { if (i) add(i === missing.length - 1 ? " or " : ", "); add(code(x.keyEnv)); });
-      add(", then restart scraby ui.");
-    }
+
+    // Setup help, out of the way unless opened
+    var help = byId("provider-help");
+    help.textContent = "";
+    var list = el("ul");
+    state.providers.filter(function (x) { return x.keyEnv; }).forEach(function (x) {
+      var li = el("li");
+      li.appendChild(el("b", null, x.label + ": "));
+      if (x.configured) {
+        li.appendChild(el("span", "ok", "ready"));
+      } else {
+        li.appendChild(document.createTextNode("set "));
+        li.appendChild(code(x.keyEnv));
+        if (x.keyUrl && /^https:\/\//.test(x.keyUrl)) {
+          li.appendChild(document.createTextNode(" (key from "));
+          var a = el("a", null, x.keyUrl.replace(/^https:\/\//, ""));
+          a.href = x.keyUrl;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          li.appendChild(a);
+          li.appendChild(document.createTextNode(")"));
+        }
+      }
+      list.appendChild(li);
+    });
+    help.appendChild(list);
+    help.appendChild(document.createTextNode("Keys are read only from these SCRABY_ variables and never shown here. After setting one, restart scraby ui."));
   };
 
   var modelsLoaded = {};
@@ -1132,6 +1225,13 @@ Closing date</textarea>
     if (typeof saved.fields === "string" && saved.fields.trim()) byId("extract-fields").value = saved.fields;
     if (typeof saved.instructions === "string") byId("extract-instructions").value = saved.instructions;
     if (typeof saved.listings === "boolean") byId("extract-listings").checked = saved.listings;
+    if (typeof saved.openOnly === "boolean") byId("open-only").checked = saved.openOnly;
+    if (typeof saved.postedRange === "string") byId("posted-range").value = saved.postedRange;
+    ["posted-from", "posted-to", "closing-from", "closing-to"].forEach(function (id) {
+      var key = id.replace(/-(\w)/, function (_m, c) { return c.toUpperCase(); });
+      if (typeof saved[key] === "string") byId(id).value = saved[key];
+    });
+    if (typeof saved.closingOn === "boolean") byId("closing-on").checked = saved.closingOn;
   };
 
   /* ---------- Extraction results ---------- */
@@ -1220,6 +1320,15 @@ Closing date</textarea>
 
   var addResult = function (result) {
     state.results.set(result.url, result);
+    if (result.outOfDateRange) {
+      var index = state.byUrl.get(result.url);
+      var item = index === undefined ? null : byId("page-list").querySelector('[data-index="' + index + '"]');
+      if (item) {
+        item.classList.add("out");
+        item.querySelector(".pi-depth").textContent = /^Closed/.test(result.skipped) ? "closed" : "old";
+        item.title = item.title + "\nLeft out: " + result.skipped;
+      }
+    }
     queueTable();
     updateStatus();
     var page = state.pages[state.selected];
@@ -1282,8 +1391,12 @@ Closing date</textarea>
     });
 
     var listings = all.length - all.filter(function (r) { return r.skipped; }).length;
-    var skippedCount = all.length - listings;
-    byId("table-stats").textContent = plural(listings, "result", "results") + (skippedCount ? " · " + plural(skippedCount, "page", "pages") + " skipped as not a single listing" : "");
+    var byDate = all.filter(function (r) { return r.outOfDateRange; }).length;
+    var notListing = all.filter(function (r) { return r.skipped && !r.outOfDateRange; }).length;
+    byId("table-stats").textContent =
+      plural(listings, "result", "results") +
+      (byDate ? " · " + fmt(byDate) + " left out by date" : "") +
+      (notListing ? " · " + plural(notListing, "page", "pages") + " skipped as not a single listing" : "");
     byId("table-empty").hidden = rows.length > 0;
     byId("view-table-n").textContent = fmt(listings);
   };
@@ -1296,6 +1409,7 @@ Closing date</textarea>
     body.textContent = "";
     var r = state.results.get(page.finalUrl);
     if (!r) { body.appendChild(el("p", "fields-note", state.running ? "Reading details…" : "No details for this page.")); return; }
+    if (r.outOfDateRange) { body.appendChild(el("p", "fields-note", "Left out by your date filters: " + r.skipped + ". Change the Dates in Options to include it.")); return; }
     if (r.skipped) { body.appendChild(el("p", "fields-note", "Skipped: " + r.skipped + ". Turn off “Only pages about one opportunity” in Options to include pages like this.")); return; }
     var dl = el("dl");
     state.extract.fields.forEach(function (f) {
@@ -1422,8 +1536,8 @@ Closing date</textarea>
     saveSettings();
   });
   byId("extract-provider").addEventListener("change", function () { providerNote(); loadModels(); saveSettings(); });
-  ["extract-fields", "extract-model", "extract-instructions", "extract-listings"].forEach(function (id) {
-    byId(id).addEventListener("change", saveSettings);
+  ["extract-fields", "extract-model", "extract-instructions", "extract-listings", "open-only", "posted-range", "posted-from", "posted-to", "closing-on", "closing-from", "closing-to"].forEach(function (id) {
+    byId(id).addEventListener("change", function () { syncDateInputs(); saveSettings(); });
   });
 
   byId("view-pages").addEventListener("click", function () { setView("pages"); });
@@ -1454,6 +1568,7 @@ Closing date</textarea>
   });
 
   applySaved();
+  syncDateInputs();
   byId("extract-box").hidden = !byId("extract-on").checked;
   loadProviders();
 })();
