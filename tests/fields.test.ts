@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AiClient, ChatMessage } from "../src/ai.js";
 import { AiError } from "../src/ai.js";
 import type { CrawledPage } from "../src/crawler.js";
-import { buildPrompt, createFieldExtractor, freeValues, guessListing, normalizeDate, parseFieldSpecs, parseWrittenDate } from "../src/fields.js";
+import { buildPrompt, createFieldExtractor, dateFilterReason, freeValues, guessListing, normalizeDate, parseFieldSpecs, parseWrittenDate } from "../src/fields.js";
 
 const page = (over: Partial<CrawledPage> = {}): CrawledPage => ({
   url: "https://jobs.example.com/data-analyst/",
@@ -227,6 +227,60 @@ describe("createFieldExtractor", () => {
     expect(result.values).toMatchObject({ job_title: "Free", closing_date: "2027-02-15" });
     expect(result.sources).toMatchObject({ job_title: "structured", closing_date: "page" });
     expect(result.error).toBeUndefined();
+  });
+});
+
+describe("date filters", () => {
+  const F = parseFieldSpecs("Title, Date posted, Closing date");
+  const vals = (posted: string | null, closing: string | null) => ({ title: "x", date_posted: posted, closing_date: closing });
+  const TODAY = "2026-12-21";
+
+  it("drops closed listings when only open ones are wanted", () => {
+    expect(dateFilterReason(F, vals(null, "2026-12-20"), { openOnly: true }, TODAY)).toBe("Closed on 2026-12-20");
+    expect(dateFilterReason(F, vals(null, "2026-12-21"), { openOnly: true }, TODAY)).toBeNull();
+    // A month-only deadline stays open until the month ends
+    expect(dateFilterReason(F, vals(null, "2026-12"), { openOnly: true }, TODAY)).toBeNull();
+    expect(dateFilterReason(F, vals(null, "2026-11"), { openOnly: true }, TODAY)).toBe("Closed on 2026-11");
+    expect(dateFilterReason(F, vals(null, "2013-05-01"), {}, TODAY)).toBeNull();
+  });
+
+  it("keeps listings whose dates are unknown or not dates", () => {
+    expect(dateFilterReason(F, vals(null, null), { openOnly: true, postedFrom: "2026-01-01" }, TODAY)).toBeNull();
+    expect(dateFilterReason(F, vals("sometime", "Rolling"), { openOnly: true, postedFrom: "2026-01-01" }, TODAY)).toBeNull();
+  });
+
+  it("applies posted and closing ranges", () => {
+    const f = { postedFrom: "2026-12-01", postedTo: "2026-12-31", closingFrom: "2027-01-01", closingTo: "2027-03-31" };
+    expect(dateFilterReason(F, vals("2013-04-02", "2027-02-01"), f, TODAY)).toBe("Posted 2013-04-02, before 2026-12-01");
+    expect(dateFilterReason(F, vals("2027-01-02", "2027-02-01"), f, TODAY)).toBe("Posted 2027-01-02, after 2026-12-31");
+    expect(dateFilterReason(F, vals("2026-12-10", "2026-12-30"), f, TODAY)).toBe("Closes 2026-12-30, before 2027-01-01");
+    expect(dateFilterReason(F, vals("2026-12-10", "2027-04-01"), f, TODAY)).toBe("Closes 2027-04-01, after 2027-03-31");
+    expect(dateFilterReason(F, vals("2026-12-10", "2027-02-01"), f, TODAY)).toBeNull();
+  });
+
+  it("decides from free dates without spending an AI call", async () => {
+    const ai = fakeAi({ is_listing: true, fields: {} });
+    const extract = createFieldExtractor({
+      fields: parseFieldSpecs("Title, Closing date, Eligibility"),
+      ai: { client: ai.client, model: "m", maxPageChars: 5000 },
+      dates: { openOnly: true },
+      today: () => "2027-03-01",
+    });
+    // The default page says "Deadline: February 15, 2027"
+    const result = await extract(page({ structured: [{ "@type": "Article", headline: "Old" }] }));
+    expect(result).toMatchObject({ skipped: "Closed on 2027-02-15", outOfDateRange: true });
+    expect(ai.calls.length).toBe(0);
+  });
+
+  it("checks again after the AI filled a missing date", async () => {
+    const ai = fakeAi({ is_listing: true, fields: { date_posted: "2013-06-01" } });
+    const extract = createFieldExtractor({
+      fields: parseFieldSpecs("Title, Date posted"),
+      ai: { client: ai.client, model: "m", maxPageChars: 5000 },
+      dates: { postedFrom: "2026-01-01" },
+    });
+    const result = await extract(page({ markdown: "# Old post", structured: [{ "@type": "Article", headline: "Old" }] }));
+    expect(result).toMatchObject({ skipped: "Posted 2013-06-01, before 2026-01-01", outOfDateRange: true });
   });
 });
 

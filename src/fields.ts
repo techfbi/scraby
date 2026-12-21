@@ -31,6 +31,8 @@ export interface FieldResult {
   listing: boolean | null;
   /** Set when the page was left out, with the reason */
   skipped?: string;
+  /** True when it was left out by the date filters (closed, or posted outside the range) */
+  outOfDateRange?: boolean;
   /** Set when the AI step failed; free values are still filled */
   error?: string;
 }
@@ -343,18 +345,78 @@ const cleanAiValue = (value: unknown, field: FieldSpec): string | null => {
   return field.isDate ? normalizeDate(out) : out;
 };
 
+/** Date limits, as YYYY-MM-DD. Pages whose dates are unknown are always kept. */
+export interface DateFilters {
+  /** Leave out listings whose closing date has passed */
+  openOnly?: boolean;
+  postedFrom?: string;
+  postedTo?: string;
+  closingFrom?: string;
+  closingTo?: string;
+}
+
+const DAY = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/;
+
+/** First and last day a date stands for; "2027-02" covers the whole month */
+const dayRange = (value: string | null | undefined): [string, string] | null => {
+  const m = DAY.exec(value ?? "");
+  if (!m) return null;
+  if (m[3]) return [value as string, value as string];
+  const last = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+  return [`${m[1]}-${m[2]}-01`, `${m[1]}-${m[2]}-${String(last).padStart(2, "0")}`];
+};
+
+/** Today in the local time zone, as YYYY-MM-DD */
+export const localToday = (): string => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/**
+ * Why a listing falls outside the date filters, or null when it is inside
+ * them or its dates are unknown.
+ */
+export const dateFilterReason = (fields: FieldSpec[], values: Record<string, string | null>, filters: DateFilters, today: string): string | null => {
+  for (const f of fields) {
+    const range = dayRange(values[f.key]);
+    if (!range) continue;
+    const [start, end] = range;
+    const shown = values[f.key] as string;
+    if (f.kind === "posted") {
+      if (filters.postedFrom && end < filters.postedFrom) return `Posted ${shown}, before ${filters.postedFrom}`;
+      if (filters.postedTo && start > filters.postedTo) return `Posted ${shown}, after ${filters.postedTo}`;
+    } else if (f.kind === "closing") {
+      if (filters.openOnly && end < today) return `Closed on ${shown}`;
+      if (filters.closingFrom && end < filters.closingFrom) return `Closes ${shown}, before ${filters.closingFrom}`;
+      if (filters.closingTo && start > filters.closingTo) return `Closes ${shown}, after ${filters.closingTo}`;
+    }
+  }
+  return null;
+};
+
+export const hasDateFilters = (filters: DateFilters | undefined): boolean =>
+  Boolean(filters && (filters.openOnly || filters.postedFrom || filters.postedTo || filters.closingFrom || filters.closingTo));
+
 export interface FieldExtractorOptions {
   fields: FieldSpec[];
   /** Leave out pages that are lists, categories or home pages. Default true. */
   onlyListings?: boolean;
   instructions?: string;
   ai?: { client: AiClient; model: string; maxPageChars: number } | null;
+  /** Leave out listings outside these dates; checked before any AI call when the page states them */
+  dates?: DateFilters;
+  /** Test hook: today's date as YYYY-MM-DD */
+  today?: () => string;
 }
 
 export type FieldExtractor = (page: CrawledPage, signal?: AbortSignal) => Promise<FieldResult>;
 
 export const createFieldExtractor = (options: FieldExtractorOptions): FieldExtractor => {
   const onlyListings = options.onlyListings ?? true;
+  const today = options.today ?? localToday;
+  const dates = options.dates ?? {};
+  const outOfRange = (values: Record<string, string | null>): string | null => dateFilterReason(options.fields, values, dates, today());
+
   return async (page, signal) => {
     const { values, sources } = freeValues(options.fields, page);
     const guess = guessListing(page);
@@ -362,6 +424,13 @@ export const createFieldExtractor = (options: FieldExtractorOptions): FieldExtra
 
     if (onlyListings && guess === false) {
       result.skipped = "Not a single listing (a list, category or home page)";
+      return result;
+    }
+    // Dates the page states for free settle it before any AI call is spent
+    const early = outOfRange(values);
+    if (early) {
+      result.skipped = early;
+      result.outOfDateRange = true;
       return result;
     }
 
@@ -381,6 +450,11 @@ export const createFieldExtractor = (options: FieldExtractorOptions): FieldExtra
         const value = cleanAiValue(got[f.key], f);
         values[f.key] = value;
         sources[f.key] = value ? "ai" : null;
+      }
+      const late = outOfRange(values);
+      if (late) {
+        result.skipped = late;
+        result.outOfDateRange = true;
       }
     } catch (err) {
       if (err instanceof AiError && err.code === "ABORTED") throw err;
